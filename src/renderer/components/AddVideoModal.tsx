@@ -3,6 +3,11 @@ import { message, Input } from 'antd'
 import { SearchOutlined, LinkOutlined, SyncOutlined, FolderOpenOutlined, ThunderboltOutlined } from '@ant-design/icons'
 import { useWorkflowStore } from '../stores/workflowStore'
 
+function hasChineseSubtitleOrAudioMarker(fileName: string): boolean {
+  const stem = fileName.replace(/\.[^.]+$/, '')
+  return /(?:[-_.\s\[]c(?=[-_.\s\]]|$)|中字|中文字幕|国语|國語|中文配音)/i.test(stem)
+}
+
 interface Props {
   open: boolean
   onClose: () => void
@@ -31,12 +36,15 @@ export default function AddVideoModal({ open, onClose, onRefresh, initialCode, i
   // 用户自定义抓取网址
   const [sourceUrl, setSourceUrl] = useState('')
   // 入库后自动生成中文字幕选项
+  const [defaultAutoSubtitle, setDefaultAutoSubtitle] = useState(true)
   const [autoSubtitle, setAutoSubtitle] = useState(true)
+  const [autoSkipReason, setAutoSkipReason] = useState<string | null>(null)
   const enqueueWorkflow = useWorkflowStore((s) => s.enqueue)
   const mouseDownOnOverlay = useRef(false)
 
   useEffect(() => {
     if (open) {
+      const nextCat = initialCode ? 'av' : category
       if (initialCode) {
         setCategory('av')
         setCode(initialCode)
@@ -48,7 +56,14 @@ export default function AddVideoModal({ open, onClose, onRefresh, initialCode, i
       window.api
         .getWorkflowGeneralConfig()
         .then((cfg) => {
-          setAutoSubtitle(cfg.default_check_subtitle)
+          setDefaultAutoSubtitle(cfg.default_check_subtitle)
+          if (nextCat === 'other') {
+            setAutoSubtitle(false)
+            setAutoSkipReason('「其他」分类默认关闭，如需日语转译可手动勾选')
+          } else {
+            setAutoSubtitle(cfg.default_check_subtitle)
+            setAutoSkipReason(null)
+          }
         })
         .catch(() => {})
     }
@@ -56,11 +71,33 @@ export default function AddVideoModal({ open, onClose, onRefresh, initialCode, i
 
   if (!open) return null
 
+  const handleSelectCategory = (nextCat: string) => {
+    setCategory(nextCat)
+    setSkipFetch(false)
+    if (nextCat === 'other') {
+      setAutoSubtitle(false)
+      setAutoSkipReason('「其他」分类默认关闭，如需日语转译可手动勾选')
+      return
+    }
+    const fileName = filePath.split(/[/\\]/).pop() || ''
+    if (fileName && hasChineseSubtitleOrAudioMarker(fileName)) {
+      setAutoSubtitle(false)
+      setAutoSkipReason('检测到文件名含中字/国语标识，已自动取消勾选')
+    } else {
+      setAutoSubtitle(defaultAutoSubtitle)
+      setAutoSkipReason(null)
+    }
+  }
+
   const handleSelectFile = async () => {
     const path = await window.api.openFileDialog()
     if (path) {
       setFilePath(path)
       const fileName = path.split(/[/\\]/).pop() || ''
+      if (category !== 'other' && hasChineseSubtitleOrAudioMarker(fileName)) {
+        setAutoSubtitle(false)
+        setAutoSkipReason('检测到文件名含中字/国语标识，已自动取消勾选')
+      }
       const parsed = await window.api.parseCode(fileName)
       if (parsed && !code) {
         setCode(parsed)
@@ -257,9 +294,9 @@ export default function AddVideoModal({ open, onClose, onRefresh, initialCode, i
           <div className="form-group">
             <label className="form-label">分类</label>
             <div className="filter-chips" style={{ padding: 0 }}>
-              <span className={`filter-chip ${category === 'av' ? 'active' : ''}`} onClick={() => { setCategory('av'); setSkipFetch(false) }}>AV</span>
-              <span className={`filter-chip ${category === 'fc2' ? 'active' : ''}`} onClick={() => { setCategory('fc2'); setSkipFetch(false) }}>FC2</span>
-              <span className={`filter-chip ${category === 'other' ? 'active' : ''}`} onClick={() => { setCategory('other'); setSkipFetch(false) }}>其他</span>
+              <span className={`filter-chip ${category === 'av' ? 'active' : ''}`} onClick={() => handleSelectCategory('av')}>AV</span>
+              <span className={`filter-chip ${category === 'fc2' ? 'active' : ''}`} onClick={() => handleSelectCategory('fc2')}>FC2</span>
+              <span className={`filter-chip ${category === 'other' ? 'active' : ''}`} onClick={() => handleSelectCategory('other')}>其他</span>
             </div>
           </div>
 
@@ -366,12 +403,21 @@ export default function AddVideoModal({ open, onClose, onRefresh, initialCode, i
                 <input
                   type="checkbox"
                   checked={autoSubtitle}
-                  onChange={(e) => setAutoSubtitle(e.target.checked)}
+                  onChange={(e) => {
+                    const checked = e.target.checked
+                    setAutoSubtitle(checked)
+                    if (checked) setAutoSkipReason(null)
+                  }}
                   style={{ accentColor: 'var(--candao-pink)', width: 15, height: 15 }}
                 />
                 <span>自动生成中文字幕（喰译）</span>
               </label>
             </div>
+            {!autoSubtitle && autoSkipReason && (
+              <div style={{ fontSize: 11, color: '#9ca3af', marginTop: 6 }}>
+                {autoSkipReason}
+              </div>
+            )}
           </div>
         </div>
         <div className="modal-footer">

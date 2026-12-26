@@ -3,6 +3,7 @@ import { existsSync, renameSync, statSync, writeFileSync, unlinkSync } from 'fs'
 import { dirname, basename, extname, join } from 'path'
 import { tmpdir } from 'os'
 import { getWorkflowGeneralConfig } from './workflow-config'
+import { getVaultRecord, issueVaultStreamForVideo } from '../vault/vault-manager'
 import type { Video, WorkflowStage } from '../../shared/types'
 
 const EVENT_PREFIX = '__YIMU_EVENT__'
@@ -59,7 +60,12 @@ export function startYiMuRunner(video: Video, callbacks: YiMuRunCallbacks): Runn
   const yimuDir = general.yimu_dir
   const pythonExe = general.yimu_python_path
   const cliScript = join(yimuDir, 'yimu_cli.py')
-  const outputPath = getExpectedSrtPath(video.file_path)
+  const vaultRec = getVaultRecord(video.id)
+  const vaultSession = vaultRec ? issueVaultStreamForVideo(video.id) : null
+  const inputTarget = vaultSession ? vaultSession.videoUrl : video.file_path
+  const outputPath = vaultRec
+    ? join(tmpdir(), `${basename(vaultRec.original_filename, extname(vaultRec.original_filename))}.srt`)
+    : getExpectedSrtPath(video.file_path)
   const useTempOutput = existsSync(outputPath)
   const actualWritePath = useTempOutput
     ? join(dirname(outputPath), `${basename(outputPath, '.srt')}.yimu.tmp.srt`)
@@ -97,14 +103,16 @@ export function startYiMuRunner(video: Video, callbacks: YiMuRunCallbacks): Runn
       '-u',
       cliScript,
       '--input',
-      video.file_path,
+      inputTarget,
       '--output',
       actualWritePath,
       '--video-context-file',
       ctxFile
     ]
 
-    callbacks.onLog(`[YiMu] 启动字幕生成: ${basename(video.file_path)}`)
+    callbacks.onLog(
+      `[YiMu] 启动字幕生成: ${vaultRec ? vaultRec.original_filename : basename(video.file_path)}`
+    )
 
     child = spawn(pythonExe, args, {
       cwd: yimuDir,

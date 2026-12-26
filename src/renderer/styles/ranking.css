@@ -4,7 +4,7 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: var(--candao-bg);
+  background: transparent;
   color: var(--candao-text);
 }
 
@@ -12,10 +12,19 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 16px 24px 12px;
+  padding: 12px 148px 12px 24px;
   border-bottom: 1px solid var(--candao-border-light);
   background: var(--candao-bg-white);
   flex-shrink: 0;
+  -webkit-app-region: drag;
+}
+
+.ranking-header button,
+.ranking-header input,
+.ranking-header select,
+.ranking-header .ranking-tabs,
+.ranking-header .ranking-search-box,
+.ranking-header .ranking-period-nav {
   -webkit-app-region: no-drag;
 }
 
@@ -617,6 +626,7 @@
 }
 
 /* 深色主题微调 */
+/* ==================== 深色模式微调 ==================== */
 [data-theme="dark"] .ranking-header {
   background: #16213E;
   border-bottom-color: #2A3A5C;
@@ -632,3 +642,280 @@
   background: #16213E;
   border-color: #2A3A5C;
 }
+
+/* ==================== 壁纸毛玻璃模式（.theme-wallpaper）完整适配 ==================== */
+.theme-wallpaper .ranking-page {
+  background: transparent;
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.theme-wallpaper .ranking-header {
+  background: rgba(15, 15, 18, 0.32);
+  backdrop-filter: blur(10px) saturate(1.15);
+  -webkit-backdrop-filter: blur(10px) saturate(1.15);
+  border-bottom-color: rgba(255, 255, 255, 0.08);
+}
+
+.theme-wallpaper .ranking-tabs {
+  background: rgba(0, 0, 0, 0.32);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+.theme-wallpaper .ranking-tab-btn {
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.theme-wallpaper .ranking-tab-btn:hover:not(.active) {
+  color: #ffffff;
+}
+
+.theme-wallpaper .ranking-nav-icon-btn,
+.theme-wallpaper .ranking-period-select,
+.theme-wallpaper .ranking-search-input {
+  background: rgba(0, 0, 0, 0.32);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.theme-wallpaper .ranking-period-select option {
+  background: #1a1a2e;
+  color: #f3f4f6;
+}
+
+.theme-wallpaper .ranking-search-input::placeholder {
+  color: rgba(255, 255, 255, 0.48);
+}
+
+.theme-wallpaper .ranking-search-icon,
+.theme-wallpaper .ranking-search-clear {
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.theme-wallpaper .ranking-meta-bar,
+.theme-wallpaper .ranking-section-sub,
+.theme-wallpaper .ranking-metrics,
+.theme-wallpaper .ranking-week-stat-lbl {
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.theme-wallpaper .ranking-meta-pill {
+  background: rgba(0, 0, 0, 0.34);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.theme-wallpaper .ranking-anchor-pill {
+  background: rgba(0, 0, 0, 0.28);
+  border-color: rgba(255, 255, 255, 0.15);
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.theme-wallpaper .ranking-anchor-pill:hover {
+  background: rgba(255, 107, 157, 0.2);
+  border-color: rgba(255, 107, 157, 0.6);
+  color: #ffffff;
+}
+
+.theme-wallpaper .ranking-section-header {
+  border-bottom-color: rgba(255, 255, 255, 0.1);
+}
+
+.theme-wallpaper .ranking-section-title {
+  color: #ffffff;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+}
+
+.theme-wallpaper .ranking-card {
+  background: rgba(15, 15, 20, 0.45);
+  border-color: rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.35);
+}
+
+.theme-wallpaper .ranking-card:hover {
+  background: rgba(18, 18, 26, 0.62);
+  border-color: rgba(255, 143, 177, 0.55);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+}
+
+.theme-wallpaper .ranking-cover-wrap {
+  background: rgba(8, 8, 14, 0.65);
+}
+
+.theme-wallpaper .ranking-title,
+.theme-wallpaper .ranking-notation-text,
+.theme-wallpaper .ranking-week-stat-val {
+  color: rgba(255, 255, 255, 0.94);
+}
+
+.theme-wallpaper .ranking-title:hover {
+  color: var(--candao-pink);
+}
+
+.theme-wallpaper .ranking-genre-tag {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.theme-wallpaper .ranking-stats-footer {
+  border-top-color: rgba(255, 255, 255, 0.08);
+}
+
+.theme-wallpaper .ranking-week-stats {
+  background: rgba(0, 0, 0, 0.32);
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.theme-wallpaper .ranking-fallback-banner {
+  background: rgba(180, 83, 9, 0.28);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border-color: rgba(251, 191, 36, 0.45);
+  color: #fde68a;
+}
+
+.theme-wallpaper .ranking-empty {
+  color: rgba(255, 255, 255, 0.78);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+}
+
+/* ==================== 实时榜单专属样式 ==================== */
+.ranking-live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.ranking-live-dot.live {
+  background: #22c55e;
+  box-shadow: 0 0 8px rgba(34, 197, 94, 0.75);
+  animation: ranking-pulse 1.8s infinite;
+}
+
+.ranking-live-dot.local {
+  background: #f59e0b;
+  box-shadow: 0 0 6px rgba(245, 158, 11, 0.6);
+}
+
+@keyframes ranking-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.85); }
+}
+
+.ranking-source-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.ranking-source-tag.live {
+  background: rgba(34, 197, 94, 0.14);
+  border: 1px solid rgba(34, 197, 94, 0.35);
+  color: #22c55e;
+}
+
+.ranking-source-tag.local {
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  color: #f59e0b;
+}
+
+.ranking-fallback-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  margin-bottom: 16px;
+  border-radius: 10px;
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.4);
+  color: #fbbf24;
+  font-size: 13px;
+  flex-wrap: wrap;
+}
+
+.ranking-fallback-banner-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ranking-fallback-reason {
+  font-size: 11.5px;
+  opacity: 0.85;
+}
+
+.ranking-diff-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.ranking-diff-badge.up {
+  background: rgba(34, 197, 94, 0.16);
+  color: #22c55e;
+}
+
+.ranking-diff-badge.down {
+  background: rgba(239, 68, 68, 0.16);
+  color: #f87171;
+}
+
+.ranking-diff-badge.same {
+  background: rgba(148, 163, 184, 0.14);
+  color: var(--candao-text-muted);
+}
+
+.ranking-diff-badge.new {
+  background: linear-gradient(135deg, rgba(255, 107, 157, 0.25), rgba(155, 89, 182, 0.25));
+  border: 1px solid rgba(255, 107, 157, 0.45);
+  color: #FF6B9D;
+}
+
+.ranking-flag-tag {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+
+.ranking-flag-tag.exclusive {
+  background: rgba(155, 89, 182, 0.22);
+  color: #c084fc;
+  border: 1px solid rgba(155, 89, 182, 0.4);
+}
+
+.ranking-flag-tag.new-release {
+  background: rgba(255, 107, 157, 0.2);
+  color: #FF6B9D;
+  border: 1px solid rgba(255, 107, 157, 0.4);
+}
+
+.ranking-rating-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: #fbbf24;
+  font-weight: 600;
+}
+
+.ranking-show-all-wrap {
+  display: flex;
+  justify-content: center;
+  margin-top: 20px;
+}
+

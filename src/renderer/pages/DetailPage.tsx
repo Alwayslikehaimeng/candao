@@ -15,9 +15,11 @@ import {
   PauseCircleOutlined,
   ClockCircleOutlined,
   LoadingOutlined,
-  SaveOutlined
+  SaveOutlined,
+  LockOutlined
 } from '@ant-design/icons'
 import StarRating from '../components/StarRating'
+import DeleteVideoModal from '../components/DeleteVideoModal'
 import { useWorkflowStore, selectActiveTaskForVideo } from '../stores/workflowStore'
 import type { Video } from '../../shared/types'
 
@@ -56,6 +58,7 @@ export default function DetailPage({ videoId, onBack }: Props) {
   const [customUrl, setCustomUrl] = useState('')
   const thumbBarRef = useRef<HTMLDivElement>(null)
   const [uploading, setUploading] = useState(false)
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false)
   const [hasLocalSubtitle, setHasLocalSubtitle] = useState(false)
   const activeTask = useWorkflowStore((s) => selectActiveTaskForVideo(s.tasks, videoId))
   const enqueueWorkflow = useWorkflowStore((s) => s.enqueue)
@@ -294,11 +297,8 @@ export default function DetailPage({ videoId, onBack }: Props) {
     }
   }
 
-  const handleDelete = async () => {
-    if (!confirm('确定删除此记录？')) return
-    await window.api.deleteVideo(videoId)
-    message.success('已删除')
-    onBack()
+  const handleDelete = () => {
+    setDeleteModalOpen(true)
   }
 
   if (loading) {
@@ -341,15 +341,38 @@ export default function DetailPage({ videoId, onBack }: Props) {
           {video.category.toUpperCase()}
         </span>
         <span className="detail-topbar-code">{video.code}</span>
+        {video.is_encrypted && (
+          <span
+            title={`已加密伪装保护\n原始文件：${video.original_filename || video.code}\n伪装路径：${video.file_path}\n加密字幕：${video.vault_subtitle_count || 0} 个`}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 4,
+              padding: '2px 8px',
+              borderRadius: 6,
+              fontSize: 11,
+              fontWeight: 600,
+              background: 'rgba(22,163,74,0.14)',
+              color: '#16a34a',
+              border: '1px solid rgba(22,163,74,0.28)'
+            }}
+          >
+            <LockOutlined /> 已加密保护
+          </span>
+        )}
         <div className="detail-topbar-spacer" />
         <button
           className="detail-action-btn primary"
-          onClick={() => {
-            window.api.play(video.file_path)
-            const now = new Date()
-            const pad = (n: number) => String(n).padStart(2, '0')
-            const localNow = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`
-            setVideo((prev) => prev ? { ...prev, play_count: (prev.play_count || 0) + 1, last_played_at: localNow } : prev)
+          onClick={async () => {
+            try {
+              await window.api.play(video.file_path)
+              const now = new Date()
+              const pad = (n: number) => String(n).padStart(2, '0')
+              const localNow = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`
+              setVideo((prev) => prev ? { ...prev, play_count: (prev.play_count || 0) + 1, last_played_at: localNow } : prev)
+            } catch (err: any) {
+              message.error(err?.message || '播放失败')
+            }
           }}
         >
           <PlayCircleOutlined /> 播放
@@ -664,6 +687,15 @@ export default function DetailPage({ videoId, onBack }: Props) {
           </button>
         </div>
       )}
+      <DeleteVideoModal
+        video={video}
+        open={deleteModalOpen}
+        onCancel={() => setDeleteModalOpen(false)}
+        onDeleted={() => {
+          setDeleteModalOpen(false)
+          onBack()
+        }}
+      />
     </div>
   )
 }

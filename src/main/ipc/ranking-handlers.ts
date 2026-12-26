@@ -43,4 +43,8 @@ export function registerRankingHandlers(): void {
     rankingTranslator.enqueueMissing(missing)
     return report
   })
+
+  ipcMain.handle('ranking:getRealtime', (_, options?: { skipCrawl?: boolean }) => {
+    return rankingManager.getRealtimeReport(options)
+  })
 }

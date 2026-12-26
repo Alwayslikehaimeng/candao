@@ -8,10 +8,11 @@ import {
 import { crawlFanzaRealtimeRanking, type LocalCrawlResult } from './fanza-ranking-crawler'
 import { syncFromRelayServer, type RelaySyncResult } from './relay-sync'
 import { rankingTranslator } from './ranking-translator'
-import { getRankingDbStats } from '../database/ranking-db'
-import type { RankingConfig, RankingSyncStatus } from '../../shared/types'
+import { getRankingDbStats, getLatestRealtimeSnapshot } from '../database/ranking-db'
+import type { RankingConfig, RankingSyncStatus, RealtimeRankingReport } from '../../shared/types'
 
 const RELAY_SYNC_INTERVAL_MS = 6 * 60 * 60 * 1000 // 6 小时
+const MANUAL_REFRESH_DEBOUNCE_MS = 30 * 1000 // 两次手动刷新小于 30 秒直接复用最新数据
 
 /** 计算距离下一个「整 10 分钟后第 1 分钟」（:01/:11/:21/:31/:41/:51）的毫秒数 */
 function msUntilNextCrawlSlot(now = new Date()): number {
@@ -38,6 +39,10 @@ class RankingManager {
   private syncTimer: NodeJS.Timeout | null = null
   private syncing = false
   private crawling = false
+  private activeCrawlPromise: Promise<LocalCrawlResult> | null = null
+  private lastLiveCrawlAt = 0
+  private lastLiveOk = false
+  private lastLiveError: string | null = null
   private stopped = false
 
   init(): void {
@@ -164,38 +169,80 @@ class RankingManager {
   }
 
   async triggerLocalCrawl(): Promise<LocalCrawlResult> {
-    if (this.crawling) {
-      return { success: false, message: '本地抓取正在进行中，请稍候' }
+    if (this.activeCrawlPromise) {
+      return this.activeCrawlPromise
     }
     this.crawling = true
     this.broadcastUpdate()
     const nowIso = new Date().toISOString()
-    try {
-      const res = await crawlFanzaRealtimeRanking()
-      updatePersistedRankingState({
-        lastCrawlAt: nowIso,
-        lastCrawlOk: res.success,
-        lastCrawlMessage: res.message
-      })
-      if (res.success && !res.skipped) {
-        console.log(`[FANZA榜单] ${res.message}`)
-      } else if (!res.success) {
-        console.warn(`[FANZA榜单] ${res.message}`)
+
+    const run = (async (): Promise<LocalCrawlResult> => {
+      try {
+        const res = await crawlFanzaRealtimeRanking()
+        updatePersistedRankingState({
+          lastCrawlAt: nowIso,
+          lastCrawlOk: res.success,
+          lastCrawlMessage: res.message
+        })
+        if (res.success) {
+          this.lastLiveOk = true
+          this.lastLiveError = null
+          this.lastLiveCrawlAt = Date.now()
+          if (!res.skipped) {
+            console.log(`[FANZA榜单] ${res.message}`)
+          }
+        } else {
+          this.lastLiveOk = false
+          this.lastLiveError = res.message
+          console.warn(`[FANZA榜单] ${res.message}`)
+        }
+        return res
+      } catch (err: any) {
+        const msg = `抓取异常：${err?.message || err}`
+        this.lastLiveOk = false
+        this.lastLiveError = msg
+        console.warn(`[FANZA榜单] ${msg}`)
+        updatePersistedRankingState({
+          lastCrawlAt: nowIso,
+          lastCrawlOk: false,
+          lastCrawlMessage: msg
+        })
+        return { success: false, message: msg }
+      } finally {
+        this.crawling = false
+        this.activeCrawlPromise = null
+        this.broadcastUpdate()
       }
-      return res
-    } catch (err: any) {
-      const msg = `抓取异常：${err?.message || err}`
-      console.warn(`[FANZA榜单] ${msg}`)
-      updatePersistedRankingState({
-        lastCrawlAt: nowIso,
-        lastCrawlOk: false,
-        lastCrawlMessage: msg
-      })
-      return { success: false, message: msg }
-    } finally {
-      this.crawling = false
-      this.broadcastUpdate()
+    })()
+
+    this.activeCrawlPromise = run
+    return run
+  }
+
+  /**
+   * 实时榜单页专用：优先实时抓取一期（复用 triggerLocalCrawl，结果同步入库），
+   * 30 秒内已成功抓过则直接复用最新数据；抓取失败时降级返回本地最新快照并标注原因。
+   */
+  async getRealtimeReport(options?: { skipCrawl?: boolean }): Promise<RealtimeRankingReport> {
+    const skipCrawl = Boolean(options?.skipCrawl)
+    let isLive = this.lastLiveOk
+    let fallbackError: string | null = this.lastLiveError
+
+    if (!skipCrawl) {
+      const withinDebounce = this.lastLiveOk && Date.now() - this.lastLiveCrawlAt < MANUAL_REFRESH_DEBOUNCE_MS
+      if (!withinDebounce) {
+        const crawlRes = await this.triggerLocalCrawl()
+        isLive = crawlRes.success
+        fallbackError = crawlRes.success ? null : crawlRes.message
+      } else {
+        isLive = true
+        fallbackError = null
+      }
     }
+
+    const { report, missing } = getLatestRealtimeSnapshot({ isLive, fallbackError })
+    rankingTranslator.enqueueMissing(missing)
+    return report
   }
 
   getStatus(): RankingSyncStatus {

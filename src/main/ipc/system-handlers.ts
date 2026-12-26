@@ -19,7 +19,8 @@ import {
 import type { AiPromptMode } from '../../shared/types'
 import { detectSystemProxy, getProxyConfig, setProxyConfig } from '../utils/proxy'
 import { nextRandomVideo } from './video-handlers'
-import { recordVideoPlayByPath, recordVideoPlayById } from '../database/video'
+import { getVideo, recordVideoPlayByPath, recordVideoPlayById } from '../database/video'
+import { getVaultRecordByPath, issueVaultStreamForVideo } from '../vault/vault-manager'
 import { getBossKeyStatus, saveBossKeyConfig, setBossKeySuspended } from '../utils/boss-key'
 import {
   playWithMpvOrDefault,
@@ -82,9 +83,33 @@ export function registerSystemHandlers(): void {
     return parseCode(filename)
   })
 
-  // 播放
+  // 播放（自动透明支持保险库加密视频的本地流式解密 + 自动挂载解密字幕）
   ipcMain.handle('player:play', async (_, filePath: string) => {
     if (!filePath) return
+    const vaultRec = getVaultRecordByPath(filePath)
+    if (vaultRec) {
+      const session = issueVaultStreamForVideo(vaultRec.video_id)
+      if (!session) {
+        const msg = `加密视频文件不存在或流服务未就绪: ${filePath}`
+        console.error('[播放]', msg)
+        throw new Error(msg)
+      }
+      const video = getVideo(vaultRec.video_id)
+      const mediaTitle = video ? `${video.code} ${video.title || ''}`.trim() : session.originalFilename
+      const err = await playWithMpvOrDefault(session.videoUrl, {
+        title: mediaTitle,
+        subtitleUrls: session.subtitleUrls,
+        requireMpv: true
+      })
+      if (err) {
+        console.error('[播放] 加密视频打开失败:', filePath, err)
+        throw new Error(err)
+      } else {
+        recordVideoPlayById(vaultRec.video_id)
+      }
+      return
+    }
+
     const err = await playWithMpvOrDefault(filePath)
     if (err) {
       console.error('[播放] 打开失败:', filePath, err)
@@ -96,20 +121,40 @@ export function registerSystemHandlers(): void {
   ipcMain.handle('player:randomPlay', async (_, filters?: VideoFilters) => {
     const video = nextRandomVideo(filters || {})
     if (video?.file_path) {
-      const err = await playWithMpvOrDefault(video.file_path)
-      if (err) {
-        console.error('[随机播放] 打开失败:', video.file_path, err)
+      const vaultRec = getVaultRecordByPath(video.file_path)
+      if (vaultRec) {
+        const session = issueVaultStreamForVideo(video.id)
+        if (session) {
+          const mediaTitle = `${video.code} ${video.title || ''}`.trim()
+          const err = await playWithMpvOrDefault(session.videoUrl, {
+            title: mediaTitle,
+            subtitleUrls: session.subtitleUrls,
+            requireMpv: true
+          })
+          if (err) {
+            console.error('[随机播放] 加密视频打开失败:', video.file_path, err)
+          } else {
+            recordVideoPlayById(video.id)
+          }
+        }
       } else {
-        recordVideoPlayById(video.id)
+        const err = await playWithMpvOrDefault(video.file_path)
+        if (err) {
+          console.error('[随机播放] 打开失败:', video.file_path, err)
+        } else {
+          recordVideoPlayById(video.id)
+        }
       }
     }
     return video
   })
 
-  // 视频信息提取
+  // 视频信息提取（加密视频自动通过本地解密流探测）
   ipcMain.handle('ffprobe:probe', async (_, filePath: string) => {
     try {
-      const info = await probeVideo(filePath)
+      const vaultRec = getVaultRecordByPath(filePath)
+      const target = vaultRec ? issueVaultStreamForVideo(vaultRec.video_id)?.videoUrl || filePath : filePath
+      const info = await probeVideo(target)
       return { success: true, data: info }
     } catch (error: any) {
       return { success: false, error: error.message }

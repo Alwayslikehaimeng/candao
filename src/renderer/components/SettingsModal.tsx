@@ -8,6 +8,7 @@ import { GRID_COLUMN_OPTIONS, useLayoutStore, type GridColumnOption } from '../s
 import YiMuSettingsPanel from './settings/YiMuSettingsPanel'
 import PaceSettingsPanel from './settings/PaceSettingsPanel'
 import RankingSettingsPanel from './settings/RankingSettingsPanel'
+import VaultSettingsPanel from './settings/VaultSettingsPanel'
 import type {
   ProxyConfig,
   WorkflowGeneralConfig,
@@ -19,7 +20,8 @@ import type {
   AiPromptMode,
   AiTestResult,
   RankingConfig,
-  RankingSyncStatus
+  RankingSyncStatus,
+  VaultConfig
 } from '../../shared/types'
 
 const BOSS_KEY_PRESETS = ['Alt+Q', 'Alt+W', 'Control+Shift+H', 'F9']
@@ -70,7 +72,7 @@ interface Props {
   onClose: () => void
 }
 
-type SettingsTab = 'basic' | 'ranking' | 'pace' | 'yimu' | 'queue'
+type SettingsTab = 'basic' | 'vault' | 'ranking' | 'pace' | 'yimu' | 'queue'
 
 interface BasicAiProfile {
   apiBase: string
@@ -187,6 +189,9 @@ export default function SettingsModal({ open, onClose }: Props) {
   const [rankingCfg, setRankingCfg] = useState<RankingConfig | null>(null)
   const [rankingStatus, setRankingStatus] = useState<RankingSyncStatus | null>(null)
 
+  // 媒体保险库设置
+  const [vaultCfg, setVaultCfg] = useState<VaultConfig | null>(null)
+
   const [saving, setSaving] = useState(false)
   const [showApiKey, setShowApiKey] = useState(false)
   const mouseDownOnOverlay = useRef(false)
@@ -247,7 +252,8 @@ export default function SettingsModal({ open, onClose }: Props) {
       window.api.getRankingStatus().then((st) => {
         setRankingStatus(st)
         setRankingCfg(st.config)
-      })
+      }),
+      window.api.getVaultConfig().then(setVaultCfg)
     ]).catch((err) => console.error('[SettingsModal] 加载设置失败:', err))
 
     const unsubPace = window.api.onMpvPaceStatusChanged((st) => {
@@ -358,6 +364,10 @@ export default function SettingsModal({ open, onClose }: Props) {
         setRankingStatus(nextRankingSt)
         setRankingCfg(nextRankingSt.config)
       }
+      if (vaultCfg) {
+        const nextVaultCfg = await window.api.saveVaultConfig(vaultCfg)
+        setVaultCfg(nextVaultCfg)
+      }
       if (bossRes.error || paceError) {
         message.warning(bossRes.error || paceError)
       } else {
@@ -388,6 +398,7 @@ export default function SettingsModal({ open, onClose }: Props) {
 
   const tabs: { key: SettingsTab; label: string }[] = [
     { key: 'basic', label: '喰导基础' },
+    { key: 'vault', label: '媒体保险库' },
     { key: 'ranking', label: '榜单同步' },
     { key: 'pace', label: 'MPV 节奏' },
     { key: 'yimu', label: '喰译字幕' },
@@ -1080,6 +1091,14 @@ export default function SettingsModal({ open, onClose }: Props) {
               caps={yimuCaps}
               probing={probingYiMu}
               onProbe={handleProbeYiMu}
+            />
+          )}
+
+          {/* ==================== Tab: 媒体保险库 ==================== */}
+          {activeTab === 'vault' && vaultCfg && (
+            <VaultSettingsPanel
+              config={vaultCfg}
+              onChange={setVaultCfg}
             />
           )}
 

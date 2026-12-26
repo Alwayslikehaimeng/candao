@@ -221,6 +221,38 @@ export async function initDatabase(): Promise<void> {
   db.run('CREATE INDEX IF NOT EXISTS idx_ranking_items_work_id ON ranking_items(work_id)')
   db.run('CREATE INDEX IF NOT EXISTS idx_ranking_items_window_rank ON ranking_items(window_end_utc, rank)')
 
+  // ==================== 媒体保险库（伪装加密与防删）表 ====================
+  db.run(`
+    CREATE TABLE IF NOT EXISTS video_vault (
+      video_id INTEGER PRIMARY KEY REFERENCES videos(id) ON DELETE CASCADE,
+      encrypted INTEGER NOT NULL DEFAULT 1,
+      vault_path TEXT NOT NULL,
+      original_path TEXT NOT NULL,
+      original_filename TEXT NOT NULL,
+      original_ext TEXT NOT NULL,
+      file_size INTEGER NOT NULL,
+      iv_hex TEXT NOT NULL,
+      head_size INTEGER NOT NULL,
+      tail_size INTEGER NOT NULL,
+      encrypted_at TEXT DEFAULT (datetime('now', 'localtime'))
+    )
+  `)
+
+  db.run(`
+    CREATE TABLE IF NOT EXISTS video_subtitles (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      video_id INTEGER NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+      vault_path TEXT NOT NULL,
+      original_filename TEXT NOT NULL,
+      original_ext TEXT NOT NULL,
+      iv_hex TEXT NOT NULL,
+      file_size INTEGER NOT NULL,
+      is_default INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT DEFAULT (datetime('now', 'localtime'))
+    )
+  `)
+  db.run('CREATE INDEX IF NOT EXISTS idx_video_subtitles_video_id ON video_subtitles(video_id)')
+
   // 保存数据库
   saveDatabase()
 

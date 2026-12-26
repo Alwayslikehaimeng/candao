@@ -20,7 +20,14 @@ import { buildPool, takeFromBag, recordPlay } from '../utils/shuffle-bag'
 import type { ShuffleBag } from '../utils/shuffle-bag'
 import { workflowManager } from '../workflow/workflow-manager'
 import { ensurePreviewSprite } from '../utils/preview-generator'
-import type { Video, VideoFilters } from '../../shared/types'
+import {
+  decryptAndRestoreVideo,
+  encryptVideo,
+  getVaultConfig,
+  getVaultRecord,
+  secureDeleteVideoFiles
+} from '../vault/vault-manager'
+import type { DeleteVideoOptions, Video, VideoFilters } from '../../shared/types'
 
 // ===== 随机播放池（Shuffle Bag）状态 =====
 // 持久化在 settings 表（shuffle_bag_state 键），重启后恢复未完成的池
@@ -82,7 +89,17 @@ export function registerVideoHandlers(): void {
     if (existing) {
       throw new Error(`番号 ${data.code} 已存在：${existing.file_path}`)
     }
-    const created = createVideo(data)
+    let created = createVideo(data)
+    // 若保险库开启且启用入库自动加密，则自动加密并移入伪装目录
+    const vaultCfg = getVaultConfig()
+    if (vaultCfg.enabled && vaultCfg.autoEncryptOnAdd) {
+      const encRes = encryptVideo(created.id)
+      if (!encRes.success) {
+        console.warn('[Vault] 入库自动加密失败（保留原路径）:', created.code, encRes.error)
+      } else {
+        created = getVideo(created.id) || created
+      }
+    }
     // 入库后后台静默生成悬停预览雪碧图
     ensurePreviewSprite(created.id).catch(() => {})
     return created
@@ -92,8 +109,31 @@ export function registerVideoHandlers(): void {
     return updateVideo(id, data)
   })
 
-  ipcMain.handle('video:delete', (_, id: number) => {
+  ipcMain.handle('video:delete', (_, id: number, options?: DeleteVideoOptions) => {
     workflowManager.cancelByVideoId(id)
+    const mode = options?.mode || 'db_only'
+    const vaultRec = getVaultRecord(id)
+
+    if (mode === 'delete_files') {
+      const delRes = secureDeleteVideoFiles(id)
+      if (!delRes.success) {
+        throw new Error(delRes.error || '彻底删除本地文件失败')
+      }
+    } else if (mode === 'decrypt_restore') {
+      if (vaultRec) {
+        const decRes = decryptAndRestoreVideo(id, options?.restoreDir)
+        if (!decRes.success) {
+          throw new Error(decRes.error || '解密还原文件失败')
+        }
+      }
+    } else if (vaultRec) {
+      // 安全兜底：防止留下无法识别的加密孤儿文件，默认解密还原到原目录再删库
+      const decRes = decryptAndRestoreVideo(id)
+      if (!decRes.success) {
+        throw new Error(decRes.error || '安全移出前解密还原失败')
+      }
+    }
+
     return deleteVideo(id)
   })
 

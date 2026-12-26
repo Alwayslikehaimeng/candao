@@ -3,6 +3,7 @@ import { registerCrawlerHandlers } from './crawler-handlers'
 import { registerSystemHandlers } from './system-handlers'
 import { registerWorkflowHandlers } from './workflow-handlers'
 import { registerRankingHandlers } from './ranking-handlers'
+import { registerVaultHandlers } from './vault-handlers'
 
 export function registerIpcHandlers(): void {
   registerVideoHandlers()
@@ -10,4 +11,5 @@ export function registerIpcHandlers(): void {
   registerSystemHandlers()
   registerWorkflowHandlers()
   registerRankingHandlers()
+  registerVaultHandlers()
 }

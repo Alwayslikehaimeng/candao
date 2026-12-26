@@ -25,7 +25,14 @@ import type {
   RankingSyncStatus,
   RankingAvailablePeriods,
   DailyRankingReport,
-  WeeklyRankingReport
+  WeeklyRankingReport,
+  RealtimeRankingReport,
+  VaultConfig,
+  VaultStats,
+  VaultBatchProgress,
+  VaultOperationResult,
+  VaultRecoverResult,
+  DeleteVideoOptions
 } from '../../shared/types'
 
 interface ElectronAPI {
@@ -33,7 +40,7 @@ interface ElectronAPI {
   getVideo: (id: number) => Promise<Video>
   createVideo: (data: any) => Promise<Video>
   updateVideo: (id: number, data: any) => Promise<Video>
-  deleteVideo: (id: number) => Promise<void>
+  deleteVideo: (id: number, options?: DeleteVideoOptions) => Promise<void>
   randomVideo: () => Promise<Video | null>
 
   // 标签 & 分类统计
@@ -136,7 +143,19 @@ interface ElectronAPI {
   getRankingPeriods: () => Promise<RankingAvailablePeriods>
   getDailyRanking: (dateStr: string) => Promise<DailyRankingReport>
   getWeeklyRanking: (weekKey: string) => Promise<WeeklyRankingReport>
+  getRealtimeRanking: (options?: { skipCrawl?: boolean }) => Promise<RealtimeRankingReport>
   onRankingUpdated: (callback: (status: RankingSyncStatus) => void) => () => void
+
+  getVaultConfig: () => Promise<VaultConfig>
+  saveVaultConfig: (patch: Partial<VaultConfig>) => Promise<VaultConfig>
+  getVaultStats: () => Promise<VaultStats>
+  getVaultBatchProgress: () => Promise<VaultBatchProgress>
+  encryptVideo: (videoId: number) => Promise<VaultOperationResult>
+  decryptVideo: (videoId: number, targetDir?: string) => Promise<VaultOperationResult>
+  encryptAllVideos: () => Promise<VaultBatchProgress>
+  decryptAllVideos: (targetDir?: string) => Promise<VaultBatchProgress>
+  recoverVaultFromDir: (vaultRootDir: string, outputDir: string) => Promise<VaultRecoverResult>
+  onVaultBatchProgress: (callback: (progress: VaultBatchProgress) => void) => () => void
 }
 
 declare global {

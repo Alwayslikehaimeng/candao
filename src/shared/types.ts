@@ -33,6 +33,9 @@ export interface Video {
   actors?: Actor[]
   tags?: Tag[]
   sample_images?: SampleImage[]
+  is_encrypted?: boolean
+  original_filename?: string | null
+  vault_subtitle_count?: number
 }
 
 export interface Actor {
@@ -477,4 +480,83 @@ export interface WeeklyRankingReport {
 export interface RankingAvailablePeriods {
   dates: { date: string; snapshotCount: number }[]
   weeks: { key: string; label: string; snapshotCount: number }[]
+}
+
+export interface RealtimeRankingItem {
+  rank: number
+  work: RankingWorkView
+  prevRank: number | null
+  rankDelta: number | null // prevRank - rank：正数上升，负数下降，0 不变
+  diffStatus: 'up' | 'down' | 'same' | 'new' | 'none'
+  wishlist: number
+  wishlistDelta: number | null
+  reviewAvg: number | null
+  reviewTotal: number | null
+  priceEffective: number | null
+  priceRegular: number | null
+  saleName: string | null
+  saleEndAt: string | null
+}
+
+export interface RealtimeRankingReport {
+  windowEndUtc: string | null
+  windowEndBjLabel: string
+  fetchedAtUtc: string | null
+  prevWindowEndUtc: string | null
+  snapshotSource: 'local' | 'relay' | null
+  isLive: boolean
+  fallbackError: string | null
+  refreshedAtIso: string
+  items: RealtimeRankingItem[]
+}
+
+// ==================== 媒体保险库类型 ====================
+
+export interface VaultConfig {
+  enabled: boolean
+  autoEncryptOnAdd: boolean
+  vaultRootDir: string
+  aclProtectEnabled: boolean
+}
+
+export interface VaultStats {
+  totalVideos: number
+  encryptedVideos: number
+  plainVideos: number
+  encryptedSubtitles: number
+  ntfsSupported: boolean
+  streamPort: number | null
+}
+
+export interface VaultBatchProgress {
+  running: boolean
+  action: 'encrypt' | 'decrypt' | null
+  total: number
+  done: number
+  failed: number
+  currentCode: string
+  errors: string[]
+}
+
+export type DeleteVideoMode = 'db_only' | 'delete_files' | 'decrypt_restore'
+
+export interface DeleteVideoOptions {
+  mode?: DeleteVideoMode
+  restoreDir?: string
+}
+
+export interface VaultOperationResult {
+  success: boolean
+  message?: string
+  error?: string
+  restoredPath?: string
+  subtitleCount?: number
+}
+
+export interface VaultRecoverResult {
+  success: boolean
+  recoveredVideos: number
+  recoveredSubtitles: number
+  failed: number
+  errors: string[]
 }

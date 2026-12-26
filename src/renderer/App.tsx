@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { message } from 'antd'
 import {
   AppstoreOutlined,
@@ -10,7 +10,10 @@ import {
   ThunderboltOutlined,
   SwapOutlined,
   SettingOutlined,
-  FireOutlined
+  FireOutlined,
+  GlobalOutlined,
+  DownOutlined,
+  RightOutlined
 } from '@ant-design/icons'
 import { useVideoStore } from './stores/videoStore'
 import { useThemeStore } from './stores/themeStore'
@@ -29,6 +32,15 @@ import RankingPage from './pages/RankingPage'
 import AddVideoModal from './components/AddVideoModal'
 import SettingsModal from './components/SettingsModal'
 import type { Video } from '../shared/types'
+
+const RESOURCE_LINKS = [
+  { label: 'FANZA', url: 'https://video.dmm.co.jp/av/', icon: new URL('./assets/favicons/fanza.ico', import.meta.url).href },
+  { label: 'JavBus', url: 'https://www.javbus.com/', icon: new URL('./assets/favicons/javbus.ico', import.meta.url).href },
+  { label: 'XSList', url: 'https://xslist.org/zh', icon: new URL('./assets/favicons/xslist.ico', import.meta.url).href },
+  { label: '98堂', url: 'https://dmn12.vip/', icon: new URL('./assets/favicons/dmn12.ico', import.meta.url).href },
+  { label: '老王', url: 'https://laowangun.top/', icon: new URL('./assets/favicons/laowang.ico', import.meta.url).href },
+  { label: 'Javranking', url: 'https://www.javranking.cc/zh-hans/', icon: new URL('./assets/favicons/javranking.ico', import.meta.url).href }
+]
 
 export default function App() {
   const [currentPage, setCurrentPage] = useState<'home' | 'detail' | 'tagwall' | 'tagdetail' | 'workflow' | 'history' | 'ranking'>('home')
@@ -53,6 +65,62 @@ export default function App() {
   const [showSettings, setShowSettings] = useState(false)
   const [randomPlaying, setRandomPlaying] = useState(false)
   const [categoryCounts, setCategoryCounts] = useState<Record<string, number>>({ all: 0, av: 0, fc2: 0, other: 0 })
+  const [linksAutoCollapsed, setLinksAutoCollapsed] = useState(false)
+  const [linksManualOpen, setLinksManualOpen] = useState<boolean | null>(null)
+  const sidebarRef = useRef<HTMLElement>(null)
+  const sidebarLogoRef = useRef<HTMLDivElement>(null)
+  const sidebarNavRef = useRef<HTMLElement>(null)
+  const sidebarAddBtnRef = useRef<HTMLButtonElement>(null)
+  const prevAutoCollapsedRef = useRef<boolean | null>(null)
+  const linksAutoHideTimerRef = useRef<number | null>(null)
+
+  const linksExpanded = linksManualOpen !== null ? linksManualOpen : !linksAutoCollapsed
+
+  const clearLinksAutoHideTimer = () => {
+    if (linksAutoHideTimerRef.current !== null) {
+      window.clearTimeout(linksAutoHideTimerRef.current)
+      linksAutoHideTimerRef.current = null
+    }
+  }
+
+  const scheduleLinksAutoHide = (delayMs: number) => {
+    clearLinksAutoHideTimer()
+    linksAutoHideTimerRef.current = window.setTimeout(() => {
+      linksAutoHideTimerRef.current = null
+      setLinksManualOpen(null)
+    }, delayMs)
+  }
+
+  useEffect(() => {
+    if (linksAutoCollapsed && linksManualOpen === true) {
+      scheduleLinksAutoHide(8000)
+    } else {
+      clearLinksAutoHideTimer()
+    }
+    return () => clearLinksAutoHideTimer()
+  }, [linksAutoCollapsed, linksManualOpen])
+
+  useEffect(() => {
+    const sidebarEl = sidebarRef.current
+    if (!sidebarEl) return
+    const checkSpace = () => {
+      const totalH = sidebarEl.clientHeight
+      const logoH = sidebarLogoRef.current?.offsetHeight || 84
+      const navNeededH = sidebarNavRef.current?.scrollHeight || 480
+      const addBtnH = (sidebarAddBtnRef.current?.offsetHeight || 42) + 24
+      const linksFullH = RESOURCE_LINKS.length * 40 + 44
+      const shouldCollapse = totalH < logoH + navNeededH + linksFullH + addBtnH
+      if (prevAutoCollapsedRef.current !== shouldCollapse) {
+        prevAutoCollapsedRef.current = shouldCollapse
+        setLinksAutoCollapsed(shouldCollapse)
+        setLinksManualOpen(null)
+      }
+    }
+    checkSpace()
+    const observer = new ResizeObserver(checkSpace)
+    observer.observe(sidebarEl)
+    return () => observer.disconnect()
+  }, [])
 
   useEffect(() => {
     initTheme()
@@ -138,11 +206,12 @@ export default function App() {
       <div className={`app-layout ${isWallpaper ? 'theme-wallpaper' : 'theme-normal'} ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
         {/* 侧边栏 */}
         <aside
+          ref={sidebarRef}
           className={`sidebar ${sidebarCollapsed ? 'collapsed' : ''}`}
           onMouseEnter={() => useImmersiveStore.getState().setSidebarHover(true)}
           onMouseLeave={() => useImmersiveStore.getState().setSidebarHover(false)}
         >
-          <div className="sidebar-logo">
+          <div ref={sidebarLogoRef} className="sidebar-logo">
             {sidebarCollapsed ? (
               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
                 <div className="sidebar-logo-icon">喰</div>
@@ -159,7 +228,7 @@ export default function App() {
             )}
           </div>
 
-          <nav className="sidebar-nav">
+          <nav ref={sidebarNavRef} className="sidebar-nav">
             <div className="sidebar-section">
               {!sidebarCollapsed && <div className="sidebar-section-title">媒体库</div>}
               {categories.map(cat => (
@@ -227,29 +296,59 @@ export default function App() {
             </div>
           </nav>
 
-          {/* 快捷链接 */}
-          <div className="sidebar-links">
-            {[
-              { label: 'FANZA', url: 'https://video.dmm.co.jp/av/', icon: new URL('./assets/favicons/fanza.ico', import.meta.url).href },
-              { label: 'JavBus', url: 'https://www.javbus.com/', icon: new URL('./assets/favicons/javbus.ico', import.meta.url).href },
-              { label: 'XSList', url: 'https://xslist.org/zh', icon: new URL('./assets/favicons/xslist.ico', import.meta.url).href },
-              { label: '98堂', url: 'https://dmn12.vip/', icon: new URL('./assets/favicons/dmn12.ico', import.meta.url).href },
-              { label: '老王', url: 'https://laowangzo.top/', icon: new URL('./assets/favicons/laowang.ico', import.meta.url).href },
-              { label: 'Javranking', url: 'https://www.javranking.cc/zh-hans/', icon: new URL('./assets/favicons/javranking.ico', import.meta.url).href },
-            ].map((link) => (
-              <div
-                key={link.label}
-                className="sidebar-item"
-                onClick={() => window.api.openExternal(link.url)}
-                title={sidebarCollapsed ? link.label : undefined}
-              >
-                <img className="sidebar-link-icon" src={link.icon} alt="" />
-                {!sidebarCollapsed && <span className="sidebar-item-label">{link.label}</span>}
+          {/* 快捷链接（高度不足时自动折叠，优先完整展示上方导航） */}
+          <div
+            className={`sidebar-links ${linksExpanded ? 'expanded' : 'collapsed-links'}`}
+            onMouseEnter={() => {
+              if (linksAutoCollapsed && linksManualOpen === true) {
+                scheduleLinksAutoHide(8000)
+              }
+            }}
+            onMouseLeave={() => {
+              if (linksAutoCollapsed && linksManualOpen === true) {
+                scheduleLinksAutoHide(4000)
+              }
+            }}
+          >
+            <div
+              className="sidebar-item sidebar-links-toggle"
+              onClick={() => setLinksManualOpen(!linksExpanded)}
+              title={linksExpanded ? '收起资源站' : '展开资源站'}
+            >
+              <span className="sidebar-item-icon"><GlobalOutlined /></span>
+              {!sidebarCollapsed && (
+                <>
+                  <span className="sidebar-item-label">资源站</span>
+                  <span className="sidebar-links-arrow">
+                    {linksExpanded ? <DownOutlined /> : <RightOutlined />}
+                  </span>
+                </>
+              )}
+            </div>
+            {linksExpanded && (
+              <div className="sidebar-links-list">
+                {RESOURCE_LINKS.map((link) => (
+                  <div
+                    key={link.label}
+                    className="sidebar-item"
+                    onClick={() => {
+                      window.api.openExternal(link.url)
+                      if (linksAutoCollapsed && linksManualOpen === true) {
+                        scheduleLinksAutoHide(5000)
+                      }
+                    }}
+                    title={sidebarCollapsed ? link.label : undefined}
+                  >
+                    <img className="sidebar-link-icon" src={link.icon} alt="" />
+                    {!sidebarCollapsed && <span className="sidebar-item-label">{link.label}</span>}
+                  </div>
+                ))}
               </div>
-            ))}
+            )}
           </div>
 
           <button
+            ref={sidebarAddBtnRef}
             className="sidebar-add-btn"
             onClick={() => {
               setAddInitialCode(undefined)

@@ -109,6 +109,29 @@ function buildListSql(filters: VideoFilters = {}): { sql: string; params: any[] 
   return { sql, params }
 }
 
+function getVideoVaultMeta(videoId: number): {
+  is_encrypted: boolean
+  original_filename: string | null
+  vault_subtitle_count: number
+} {
+  const row = queryOne(
+    'SELECT encrypted, original_filename FROM video_vault WHERE video_id = ? AND encrypted = 1',
+    [videoId]
+  ) as { encrypted: number; original_filename: string } | null
+  if (!row) {
+    return { is_encrypted: false, original_filename: null, vault_subtitle_count: 0 }
+  }
+  const subRow = queryOne(
+    'SELECT COUNT(*) as cnt FROM video_subtitles WHERE video_id = ?',
+    [videoId]
+  ) as { cnt: number } | null
+  return {
+    is_encrypted: true,
+    original_filename: row.original_filename || null,
+    vault_subtitle_count: subRow?.cnt || 0
+  }
+}
+
 export function listVideos(filters: VideoFilters = {}): Video[] {
   const { sql, params } = buildListSql(filters)
   const videos = queryAll(sql, params) as Video[]
@@ -117,7 +140,8 @@ export function listVideos(filters: VideoFilters = {}): Video[] {
     ...v,
     actors: getVideoActors(v.id),
     tags: getVideoTags(v.id),
-    sample_images: getVideoSampleImages(v.id)
+    sample_images: getVideoSampleImages(v.id),
+    ...getVideoVaultMeta(v.id)
   }))
 }
 
@@ -135,7 +159,8 @@ export function getVideo(id: number): Video | null {
     ...video,
     actors: getVideoActors(id),
     tags: getVideoTags(id),
-    sample_images: getVideoSampleImages(id)
+    sample_images: getVideoSampleImages(id),
+    ...getVideoVaultMeta(id)
   }
 }
 

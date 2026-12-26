@@ -26,7 +26,14 @@ import type {
   RankingSyncStatus,
   RankingAvailablePeriods,
   DailyRankingReport,
-  WeeklyRankingReport
+  WeeklyRankingReport,
+  RealtimeRankingReport,
+  VaultConfig,
+  VaultStats,
+  VaultBatchProgress,
+  VaultOperationResult,
+  VaultRecoverResult,
+  DeleteVideoOptions
 } from '../shared/types'
 
 const api = {
@@ -35,7 +42,8 @@ const api = {
   getVideo: (id: number): Promise<Video> => ipcRenderer.invoke('video:get', id),
   createVideo: (data: any): Promise<Video> => ipcRenderer.invoke('video:create', data),
   updateVideo: (id: number, data: any): Promise<Video> => ipcRenderer.invoke('video:update', id, data),
-  deleteVideo: (id: number): Promise<void> => ipcRenderer.invoke('video:delete', id),
+  deleteVideo: (id: number, options?: DeleteVideoOptions): Promise<void> =>
+    ipcRenderer.invoke('video:delete', id, options),
   randomVideo: (): Promise<Video | null> => ipcRenderer.invoke('video:random'),
 
   // 标签 & 分类统计
@@ -226,10 +234,34 @@ const api = {
     ipcRenderer.invoke('ranking:getDaily', dateStr),
   getWeeklyRanking: (weekKey: string): Promise<WeeklyRankingReport> =>
     ipcRenderer.invoke('ranking:getWeekly', weekKey),
+  getRealtimeRanking: (options?: { skipCrawl?: boolean }): Promise<RealtimeRankingReport> =>
+    ipcRenderer.invoke('ranking:getRealtime', options),
   onRankingUpdated: (callback: (status: RankingSyncStatus) => void): (() => void) => {
     const listener = (_: Electron.IpcRendererEvent, status: RankingSyncStatus) => callback(status)
     ipcRenderer.on('ranking:updated', listener)
     return () => ipcRenderer.removeListener('ranking:updated', listener)
+  },
+
+  // 媒体保险库（伪装加密与防删）
+  getVaultConfig: (): Promise<VaultConfig> => ipcRenderer.invoke('vault:getConfig'),
+  saveVaultConfig: (patch: Partial<VaultConfig>): Promise<VaultConfig> =>
+    ipcRenderer.invoke('vault:saveConfig', patch),
+  getVaultStats: (): Promise<VaultStats> => ipcRenderer.invoke('vault:getStats'),
+  getVaultBatchProgress: (): Promise<VaultBatchProgress> =>
+    ipcRenderer.invoke('vault:getBatchProgress'),
+  encryptVideo: (videoId: number): Promise<VaultOperationResult> =>
+    ipcRenderer.invoke('vault:encryptVideo', videoId),
+  decryptVideo: (videoId: number, targetDir?: string): Promise<VaultOperationResult> =>
+    ipcRenderer.invoke('vault:decryptVideo', videoId, targetDir),
+  encryptAllVideos: (): Promise<VaultBatchProgress> => ipcRenderer.invoke('vault:encryptAll'),
+  decryptAllVideos: (targetDir?: string): Promise<VaultBatchProgress> =>
+    ipcRenderer.invoke('vault:decryptAll', targetDir),
+  recoverVaultFromDir: (vaultRootDir: string, outputDir: string): Promise<VaultRecoverResult> =>
+    ipcRenderer.invoke('vault:recoverFromDir', vaultRootDir, outputDir),
+  onVaultBatchProgress: (callback: (progress: VaultBatchProgress) => void): (() => void) => {
+    const listener = (_: Electron.IpcRendererEvent, progress: VaultBatchProgress) => callback(progress)
+    ipcRenderer.on('vault:batchProgress', listener)
+    return () => ipcRenderer.removeListener('vault:batchProgress', listener)
   }
 }
 

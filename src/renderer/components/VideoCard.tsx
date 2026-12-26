@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Dropdown, Modal, message } from 'antd'
+import { Dropdown, message } from 'antd'
 import {
   PlayCircleOutlined,
   MoreOutlined,
@@ -12,6 +12,7 @@ import {
   ClockCircleOutlined
 } from '@ant-design/icons'
 import StarRating from './StarRating'
+import DeleteVideoModal from './DeleteVideoModal'
 import { useWorkflowStore, selectActiveTaskForVideo } from '../stores/workflowStore'
 import type { Video, PreviewSpriteInfo } from '../../shared/types'
 
@@ -54,6 +55,7 @@ export default function VideoCard({ video, onViewDetail, onRefresh, selectable, 
   const [scrubActive, setScrubActive] = useState(false)
   const [scrubLoading, setScrubLoading] = useState(false)
   const [spriteInfo, setSpriteInfo] = useState<PreviewSpriteInfo | null>(null)
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false)
   const [scrubRatio, setScrubRatio] = useState(0)
 
   useEffect(() => {
@@ -89,27 +91,14 @@ export default function VideoCard({ video, onViewDetail, onRefresh, selectable, 
       clearTimeout(clickTimer.current)
       clickTimer.current = null
     }
-    window.api.play(video.file_path)
+    window.api.play(video.file_path).catch((err: any) => {
+      message.error(err?.message || '播放失败')
+    })
   }
 
   const handleDelete = (e?: React.MouseEvent) => {
     e?.stopPropagation()
-    Modal.confirm({
-      title: '确认删除',
-      content: `确定要删除「${video.title || video.code}」吗？此操作不可撤销。`,
-      okText: '删除',
-      cancelText: '取消',
-      okButtonProps: { danger: true },
-      onOk: async () => {
-        try {
-          await window.api.deleteVideo(video.id)
-          message.success('已删除')
-          onRefresh()
-        } catch (err: any) {
-          message.error('删除失败: ' + (err?.message || err))
-        }
-      }
-    })
+    setDeleteModalOpen(true)
   }
 
   const categoryLabels: Record<string, string> = { av: 'AV', fc2: 'FC2', other: '其他' }
@@ -383,7 +372,7 @@ export default function VideoCard({ video, onViewDetail, onRefresh, selectable, 
             ],
             onClick: ({ key, domEvent }) => {
               domEvent.stopPropagation()
-              if (key === 'play') window.api.play(video.file_path)
+              if (key === 'play') window.api.play(video.file_path).catch((err: any) => message.error(err?.message || '播放失败'))
               if (key === 'edit') onViewDetail(video)
               if (key === 'delete') handleDelete()
             }
@@ -402,6 +391,16 @@ export default function VideoCard({ video, onViewDetail, onRefresh, selectable, 
           />
         </Dropdown>
       )}
+
+      <DeleteVideoModal
+        video={video}
+        open={deleteModalOpen}
+        onCancel={() => setDeleteModalOpen(false)}
+        onDeleted={() => {
+          setDeleteModalOpen(false)
+          onRefresh()
+        }}
+      />
     </div>
   )
 }

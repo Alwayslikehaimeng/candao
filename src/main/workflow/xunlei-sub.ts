@@ -1,6 +1,13 @@
 import axios from 'axios'
 import { existsSync, renameSync, statSync, unlinkSync, writeFileSync } from 'fs'
 import { basename, dirname, extname, join } from 'path'
+import { tmpdir } from 'os'
+import {
+  attachAndEncryptSubtitle,
+  computeVaultVideoXunleiCid,
+  getVaultRecord,
+  issueVaultStreamForVideo
+} from '../vault/vault-manager'
 import { resolveEffectiveProxy } from '../utils/proxy'
 import { computeXunleiCid, probeExactVideoDuration } from './video-probe'
 import {
@@ -114,7 +121,7 @@ function parseXunleiResponse(raw: Buffer, matchType: 'cid' | 'name'): XunleiRawI
 }
 
 export async function runXunleiSubtitlePrecheck(
-  video: { code: string; file_path: string },
+  video: { id?: number; code: string; file_path: string; is_encrypted?: boolean; original_filename?: string | null },
   options?: {
     signal?: AbortSignal
     onLog?: (line: string) => void
@@ -133,14 +140,19 @@ export async function runXunleiSubtitlePrecheck(
     return { hit: false, reason: '已取消' }
   }
 
-  const filename = basename(video.file_path)
+  const vaultRec = video.id ? getVaultRecord(video.id) : null
+  const filename = vaultRec ? vaultRec.original_filename : basename(video.file_path)
   const parsedCode = extractExactCode(video.code) || extractExactCode(filename)
   const queryName = parsedCode ? parsedCode.raw : cleanNameForSearch(video.code || filename)
 
-  // 并行计算 60KB 抽样 CID 与物理精确浮点时长
+  // 并行计算 60KB 抽样 CID 与物理精确浮点时长（加密视频自动内存解密采样并通过本地流探测）
+  const probeTarget =
+    vaultRec && video.id
+      ? issueVaultStreamForVideo(video.id)?.videoUrl || video.file_path
+      : video.file_path
   const [cid, videoDurationSec] = await Promise.all([
-    computeXunleiCid(video.file_path),
-    probeExactVideoDuration(video.file_path, options?.extraFfprobeDirs)
+    vaultRec && video.id ? Promise.resolve(computeVaultVideoXunleiCid(video.id)) : computeXunleiCid(video.file_path),
+    probeExactVideoDuration(probeTarget, options?.extraFfprobeDirs)
   ])
 
   if (signal?.aborted) {
@@ -274,6 +286,48 @@ export async function runXunleiSubtitlePrecheck(
 
   passed.sort((a, b) => b.score - a.score)
   const winner = passed[0]
+
+  // 已加密视频：先写到临时目录，再直接加密伪装并登记进保险库
+  if (vaultRec && video.id) {
+    const stem = basename(vaultRec.original_filename, extname(vaultRec.original_filename))
+    const tmpSubPath = join(tmpdir(), `${stem}.srt`)
+    try {
+      writeFileSync(tmpSubPath, winner.srtContent, 'utf-8')
+      if (signal?.aborted) {
+        try { unlinkSync(tmpSubPath) } catch {}
+        return { hit: false, reason: '已取消' }
+      }
+      const attached = attachAndEncryptSubtitle(video.id, tmpSubPath)
+      if (!attached) {
+        try { unlinkSync(tmpSubPath) } catch {}
+        return { hit: false, reason: '加密字幕入库失败' }
+      }
+      const tags: string[] = [
+        winner.item.matchType === 'cid' ? '同源CID' : '精确时长',
+        winner.durDiffSec !== null ? `误差${winner.durDiffSec.toFixed(2)}s` : '轴核验通过',
+        `${winner.cueCount}条`,
+        '已加密入库'
+      ]
+      if (winner.removedAdCount > 0) tags.push(`去广告${winner.removedAdCount}条`)
+      if (winner.convertedTraditional) tags.push('已转简')
+      const summary = `迅雷秒配 (${tags.join(' · ')})`
+      onLog?.(`[迅雷预检] ${video.code} 命中并已加密关联字幕: ${summary}`)
+      return {
+        hit: true,
+        outputPath: tmpSubPath,
+        matchType: winner.item.matchType,
+        durDiffSec: winner.durDiffSec,
+        cueCount: winner.cueCount,
+        removedAdCount: winner.removedAdCount,
+        convertedTraditional: winner.convertedTraditional,
+        summary
+      }
+    } catch (err: any) {
+      try { unlinkSync(tmpSubPath) } catch {}
+      return { hit: false, reason: `写入加密字幕失败: ${err?.message || err}` }
+    }
+  }
+
   const outputPath = getTargetSrtPath(video.file_path)
   const tempPath = `${outputPath}.xunlei.tmp`
 

@@ -15,6 +15,12 @@ import {
 import { getWorkflowGeneralConfig } from './workflow-config'
 import { runXunleiSubtitlePrecheck } from './xunlei-sub'
 import { startYiMuRunner, getExpectedSrtPath } from './yimu-runner'
+import {
+  attachAndEncryptSubtitle,
+  getVaultRecord,
+  getVaultRecordByPath,
+  getVaultSubtitles
+} from '../vault/vault-manager'
 import type {
   EnqueueOptions,
   EnqueueWorkflowResult,
@@ -63,6 +69,19 @@ class WorkflowManager {
   }
 
   checkLocalSubtitle(filePath: string): LocalSubtitleStatus {
+    const vaultRec = getVaultRecordByPath(filePath)
+    if (vaultRec) {
+      const subs = getVaultSubtitles(vaultRec.video_id).filter((s) => existsSync(s.vault_path))
+      if (subs.length > 0) {
+        return {
+          exists: true,
+          path: subs[0].original_filename,
+          size: subs[0].file_size || 1
+        }
+      }
+      return { exists: false, path: '', size: 0 }
+    }
+
     const srtPath = getExpectedSrtPath(filePath)
     try {
       if (existsSync(srtPath)) {
@@ -484,7 +503,10 @@ class WorkflowManager {
         this.activeAbort = handle.abort
 
         try {
-          await handle.promise
+          const runRes = await handle.promise
+          if (getVaultRecord(video.id) && runRes?.outputPath && existsSync(runRes.outputPath)) {
+            attachAndEncryptSubtitle(video.id, runRes.outputPath)
+          }
         } catch (err: any) {
           if (err?.message !== 'ABORTED') {
             updateWorkflowTask(task.id, {

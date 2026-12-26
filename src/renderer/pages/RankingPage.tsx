@@ -11,11 +11,18 @@ import {
   FallOutlined,
   TrophyOutlined,
   PlusOutlined,
-  CheckCircleOutlined
+  CheckCircleOutlined,
+  ThunderboltOutlined,
+  StarFilled,
+  WarningOutlined,
+  ReloadOutlined,
+  ClockCircleOutlined
 } from '@ant-design/icons'
 import type {
   DailyRankingReport,
   WeeklyRankingReport,
+  RealtimeRankingReport,
+  RealtimeRankingItem,
   RankingAvailablePeriods,
   RankingSyncStatus,
   RankingWorkView
@@ -25,6 +32,36 @@ import '../styles/ranking.css'
 interface Props {
   onOpenVideo: (videoId: number) => void
   onAddToLibrary: (code: string, url: string) => void
+}
+
+const REALTIME_EXPIRE_MS = 11 * 60 * 1000 // 超过 11 分钟视为过期一期以上
+const MANUAL_DEBOUNCE_MS = 30 * 1000 // 30 秒内手动刷新不重复请求
+
+/** 计算下一个对齐整 10 分钟后 1 分钟（:01:05 / :11:05 / ...）的时间戳 */
+function getNextRealtimeSlotMs(nowMs = Date.now()): number {
+  const now = new Date(nowMs)
+  const next = new Date(nowMs)
+  next.setSeconds(5, 0)
+  const currentMin = now.getMinutes()
+  const baseTen = Math.floor(currentMin / 10) * 10
+  let targetMin = baseTen + 1
+  if (currentMin > targetMin || (currentMin === targetMin && now.getSeconds() >= 5)) {
+    targetMin += 10
+  }
+  if (targetMin >= 60) {
+    next.setHours(next.getHours() + 1)
+    next.setMinutes(targetMin - 60)
+  } else {
+    next.setMinutes(targetMin)
+  }
+  return next.getTime()
+}
+
+function formatCountdown(ms: number): string {
+  const totalSec = Math.max(0, Math.ceil(ms / 1000))
+  const m = Math.floor(totalSec / 60)
+  const s = totalSec % 60
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
 }
 
 function formatBjTimeHm(utcIso: string): string {
@@ -129,11 +166,18 @@ function RankingCover({
 }
 
 export default function RankingPage({ onOpenVideo, onAddToLibrary }: Props) {
-  const [tab, setTab] = useState<'daily' | 'weekly'>('daily')
+  const [tab, setTab] = useState<'realtime' | 'daily' | 'weekly'>('realtime')
   const [keyword, setKeyword] = useState('')
   const [periods, setPeriods] = useState<RankingAvailablePeriods>({ dates: [], weeks: [] })
   const [selectedDate, setSelectedDate] = useState<string>('')
   const [selectedWeek, setSelectedWeek] = useState<string>('recent7')
+
+  const [realtime, setRealtime] = useState<RealtimeRankingReport | null>(null)
+  const [realtimeLoading, setRealtimeLoading] = useState(false)
+  const [showAll100, setShowAll100] = useState(false)
+  const [nextSlotMs, setNextSlotMs] = useState<number>(() => getNextRealtimeSlotMs())
+  const [countdownText, setCountdownText] = useState<string>(() => formatCountdown(getNextRealtimeSlotMs() - Date.now()))
+
   const [daily, setDaily] = useState<DailyRankingReport | null>(null)
   const [weekly, setWeekly] = useState<WeeklyRankingReport | null>(null)
   const [status, setStatus] = useState<RankingSyncStatus | null>(null)
@@ -142,6 +186,10 @@ export default function RankingPage({ onOpenVideo, onAddToLibrary }: Props) {
 
   const bodyRef = useRef<HTMLDivElement>(null)
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const realtimeInFlightRef = useRef(false)
+  const lastLiveSuccessAtRef = useRef(0)
+  const realtimeRef = useRef<RealtimeRankingReport | null>(null)
+  realtimeRef.current = realtime
 
   const loadPeriodsAndStatus = useCallback(async () => {
     const [p, st] = await Promise.all([
@@ -160,6 +208,58 @@ export default function RankingPage({ onOpenVideo, onAddToLibrary }: Props) {
     })
     return p
   }, [])
+
+  /** 加载实时榜单（skipCrawl=true 仅读本地最新一期；false 触发实时抓取并落库） */
+  const loadRealtime = useCallback(
+    async (opts?: { skipCrawl?: boolean; isManual?: boolean }) => {
+      const skipCrawl = Boolean(opts?.skipCrawl)
+      if (!skipCrawl && realtimeInFlightRef.current) return
+
+      // 手动刷新 30 秒防抖：若刚刚实时抓取成功且不足 30 秒，直接复用最新数据
+      if (
+        opts?.isManual &&
+        !skipCrawl &&
+        realtimeRef.current?.isLive &&
+        Date.now() - lastLiveSuccessAtRef.current < MANUAL_DEBOUNCE_MS
+      ) {
+        message.info('刚刚已刷新，直接使用最新实时数据')
+        const rep = await window.api.getRealtimeRanking({ skipCrawl: true })
+        setRealtime(rep)
+        return
+      }
+
+      if (!skipCrawl) {
+        realtimeInFlightRef.current = true
+        setRealtimeLoading(true)
+      }
+      try {
+        const rep = await window.api.getRealtimeRanking({ skipCrawl })
+        setRealtime(rep)
+        if (!skipCrawl) {
+          if (rep.isLive) {
+            lastLiveSuccessAtRef.current = Date.now()
+            if (opts?.isManual) {
+              message.success(`实时榜已更新（${rep.windowEndBjLabel}）`)
+            }
+          }
+          // 刷新可选周期（确保日榜/周榜同步感知新入库的这一期）
+          loadPeriodsAndStatus().catch(() => {})
+        }
+      } catch (e: any) {
+        console.error('[RankingPage] 加载实时榜失败:', e)
+        if (opts?.isManual) {
+          message.error('实时抓取失败: ' + (e?.message || e))
+        }
+      } finally {
+        if (!skipCrawl) {
+          realtimeInFlightRef.current = false
+          setRealtimeLoading(false)
+          setNextSlotMs(getNextRealtimeSlotMs())
+        }
+      }
+    },
+    [loadPeriodsAndStatus]
+  )
 
   const loadReport = useCallback(async (curTab: 'daily' | 'weekly', dateStr: string, weekKey: string) => {
     setLoading(true)
@@ -182,11 +282,26 @@ export default function RankingPage({ onOpenVideo, onAddToLibrary }: Props) {
     }
   }, [])
 
+  // 首次挂载：加载周期状态 + 先秒显本地最新一期再立即发起实时抓取
   useEffect(() => {
     loadPeriodsAndStatus().catch(() => setLoading(false))
-  }, [loadPeriodsAndStatus])
+    loadRealtime({ skipCrawl: true })
+      .then(() => loadRealtime({ skipCrawl: false }))
+      .catch(() => {})
+  }, [loadPeriodsAndStatus, loadRealtime])
 
+  // 切页签时按需加载
   useEffect(() => {
+    if (tab === 'realtime') {
+      const cur = realtimeRef.current
+      const isExpired =
+        !cur?.windowEndUtc || Date.now() - Date.parse(cur.windowEndUtc) >= REALTIME_EXPIRE_MS
+      if (cur && isExpired) {
+        loadRealtime({ skipCrawl: false })
+      }
+      setNextSlotMs(getNextRealtimeSlotMs())
+      return
+    }
     if (tab === 'daily') {
       if (selectedDate) {
         loadReport('daily', selectedDate, selectedWeek)
@@ -196,19 +311,69 @@ export default function RankingPage({ onOpenVideo, onAddToLibrary }: Props) {
     } else {
       loadReport('weekly', selectedDate, selectedWeek)
     }
-  }, [tab, selectedDate, selectedWeek, periods.dates.length, loadReport])
+  }, [tab, selectedDate, selectedWeek, periods.dates.length, loadReport, loadRealtime])
 
-  // 监听主进程同步/抓取/翻译补全推送，静默刷新视图
+  // 实时页前台自动刷新倒计时（对齐整 10 分钟后 1 分钟；切页签或窗口隐藏到托盘时暂停）
+  useEffect(() => {
+    if (tab !== 'realtime') return
+
+    let targetMs = getNextRealtimeSlotMs()
+    setNextSlotMs(targetMs)
+    setCountdownText(formatCountdown(targetMs - Date.now()))
+
+    const tick = () => {
+      if (document.hidden) return
+      const now = Date.now()
+      const remain = targetMs - now
+      if (remain <= 0) {
+        targetMs = getNextRealtimeSlotMs(now + 2000)
+        setNextSlotMs(targetMs)
+        setCountdownText(formatCountdown(targetMs - now))
+        loadRealtime({ skipCrawl: false })
+      } else {
+        setCountdownText(formatCountdown(remain))
+      }
+    }
+
+    const timer = setInterval(tick, 1000)
+
+    const onVisibilityChange = () => {
+      if (!document.hidden && tab === 'realtime') {
+        const cur = realtimeRef.current
+        const isExpired =
+          !cur?.windowEndUtc || Date.now() - Date.parse(cur.windowEndUtc) >= REALTIME_EXPIRE_MS
+        targetMs = getNextRealtimeSlotMs()
+        setNextSlotMs(targetMs)
+        setCountdownText(formatCountdown(targetMs - Date.now()))
+        if (isExpired) {
+          loadRealtime({ skipCrawl: false })
+        }
+      }
+    }
+
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+    }
+  }, [tab, loadRealtime])
+
+  // 监听主进程同步/抓取/翻译补全推送，静默刷新当前视图（不重复触发爬网）
   useEffect(() => {
     const unsub = window.api.onRankingUpdated((nextStatus) => {
       setStatus(nextStatus)
       if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current)
       refreshTimerRef.current = setTimeout(async () => {
         const p = await loadPeriodsAndStatus()
-        const targetDate = selectedDate || p.dates[0]?.date || ''
-        if (tab === 'daily' && targetDate) {
-          const rep = await window.api.getDailyRanking(targetDate)
-          setDaily(rep)
+        if (tab === 'realtime') {
+          const rep = await window.api.getRealtimeRanking({ skipCrawl: true })
+          setRealtime(rep)
+        } else if (tab === 'daily') {
+          const targetDate = selectedDate || p.dates[0]?.date || ''
+          if (targetDate) {
+            const rep = await window.api.getDailyRanking(targetDate)
+            setDaily(rep)
+          }
         } else if (tab === 'weekly') {
           const rep = await window.api.getWeeklyRanking(selectedWeek || 'recent7')
           setWeekly(rep)
@@ -252,6 +417,15 @@ export default function RankingPage({ onOpenVideo, onAddToLibrary }: Props) {
   const canPrevWeek = weekIdx >= 0 && weekIdx < periods.weeks.length - 1
   const canNextWeek = weekIdx > 0
 
+  // 实时榜：有搜索词时在全部 100 名中搜索，无搜索词时默认前 40（可切换全部 100）
+  const filteredRealtime = useMemo(() => {
+    const all = realtime?.items || []
+    if (keyword.trim()) {
+      return all.filter((e) => matchesKeyword(e.work, keyword))
+    }
+    return showAll100 ? all : all.slice(0, 40)
+  }, [realtime, keyword, showAll100])
+
   const filteredOverall = useMemo(
     () => (daily?.overall || []).filter((e) => matchesKeyword(e.work, keyword)),
     [daily, keyword]
@@ -290,17 +464,49 @@ export default function RankingPage({ onOpenVideo, onAddToLibrary }: Props) {
     )
   }
 
-  const renderWishlist = (latest: number, delta: number) => (
-    <span title="最新收藏数与期间变化">
+  const renderWishlist = (latest: number, delta: number | null) => (
+    <span title="收藏数及较上期/期间变化">
       <HeartOutlined style={{ color: '#FF6B9D', marginRight: 4 }} />
       {latest.toLocaleString()}
-      {delta !== 0 && (
+      {delta !== null && delta !== 0 && (
         <span className={delta > 0 ? 'ranking-delta-pos' : 'ranking-delta-neg'} style={{ marginLeft: 4 }}>
           {delta > 0 ? `+${delta.toLocaleString()}` : delta.toLocaleString()}
         </span>
       )}
     </span>
   )
+
+  const renderRealtimeDiff = (item: RealtimeRankingItem) => {
+    if (item.diffStatus === 'up' && item.rankDelta) {
+      return (
+        <span className="ranking-diff-badge up" title={`较上期第 ${item.prevRank} 名上升 ${item.rankDelta} 位`}>
+          ▲{item.rankDelta}
+        </span>
+      )
+    }
+    if (item.diffStatus === 'down' && item.rankDelta) {
+      return (
+        <span className="ranking-diff-badge down" title={`较上期第 ${item.prevRank} 名下降 ${Math.abs(item.rankDelta)} 位`}>
+          ▼{Math.abs(item.rankDelta)}
+        </span>
+      )
+    }
+    if (item.diffStatus === 'same') {
+      return (
+        <span className="ranking-diff-badge same" title="与上期名次持平">
+          —
+        </span>
+      )
+    }
+    if (item.diffStatus === 'new') {
+      return (
+        <span className="ranking-diff-badge new" title="上一期不在前 100 名">
+          NEW
+        </span>
+      )
+    }
+    return null
+  }
 
   const renderLibraryAction = (work: RankingWorkView) => {
     if (work.libraryVideoId !== null) {
@@ -333,6 +539,14 @@ export default function RankingPage({ onOpenVideo, onAddToLibrary }: Props) {
         <div className="ranking-header-row">
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
             <div className="ranking-tabs">
+              <button
+                type="button"
+                className={`ranking-tab-btn ${tab === 'realtime' ? 'active' : ''}`}
+                onClick={() => setTab('realtime')}
+              >
+                <ThunderboltOutlined style={{ marginRight: 5 }} />
+                实时
+              </button>
               <button
                 type="button"
                 className={`ranking-tab-btn ${tab === 'daily' ? 'active' : ''}`}
@@ -440,66 +654,281 @@ export default function RankingPage({ onOpenVideo, onAddToLibrary }: Props) {
               )}
             </div>
 
-            <button
-              type="button"
-              className="ranking-nav-icon-btn"
-              onClick={handleManualSync}
-              disabled={syncing || status?.syncing}
-              title={status?.lastSyncMessage || '立即同步中转数据'}
-              style={{ width: 'auto', padding: '0 10px', gap: 5, fontSize: 12 }}
-            >
-              <SyncOutlined spin={syncing || status?.syncing} />
-              <span>{syncing || status?.syncing ? '同步中' : '同步'}</span>
-            </button>
+            {tab === 'realtime' ? (
+              <button
+                type="button"
+                className="ranking-nav-icon-btn"
+                onClick={() => loadRealtime({ skipCrawl: false, isManual: true })}
+                disabled={realtimeLoading}
+                title="立即抓取最新一期 FANZA 实时榜"
+                style={{ width: 'auto', padding: '0 12px', gap: 5, fontSize: 12 }}
+              >
+                <ReloadOutlined spin={realtimeLoading} />
+                <span>{realtimeLoading ? '抓取中...' : '刷新'}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="ranking-nav-icon-btn"
+                onClick={handleManualSync}
+                disabled={syncing || status?.syncing}
+                title={status?.lastSyncMessage || '立即同步中转数据'}
+                style={{ width: 'auto', padding: '0 10px', gap: 5, fontSize: 12 }}
+              >
+                <SyncOutlined spin={syncing || status?.syncing} />
+                <span>{syncing || status?.syncing ? '同步中' : '同步'}</span>
+              </button>
+            )}
           </div>
         </div>
 
-        {/* 时段覆盖与快捷锚点 */}
+        {/* 第二行状态栏 */}
         <div className="ranking-meta-bar">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            {tab === 'daily' && daily && (
-              <span className="ranking-meta-pill">
-                <span>{daily.rangeLabel}</span>
-                <span>·</span>
-                <strong>实记 {daily.snapshotCount} 期</strong>
-              </span>
-            )}
-            {tab === 'weekly' && weekly && (
-              <span className="ranking-meta-pill">
-                <span>{weekly.rangeLabel}</span>
-                <span>·</span>
-                <strong>实记 {weekly.snapshotCount} 期</strong>
-              </span>
-            )}
-            {status && (
-              <span style={{ fontSize: 11.5, color: 'var(--candao-text-muted)' }}>
-                本地累计 {status.totalSnapshots} 期（本地抓 {status.localSnapshots} / 中转 {status.relaySnapshots}）
-              </span>
-            )}
-          </div>
+          {tab === 'realtime' ? (
+            <>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <span className={`ranking-source-tag ${realtime?.isLive ? 'live' : 'local'}`}>
+                  <span className={`ranking-live-dot ${realtime?.isLive ? 'live' : 'local'}`} />
+                  <span>{realtime?.isLive ? '实时抓取' : '本地数据'}</span>
+                </span>
 
-          {tab === 'daily' && daily && daily.snapshotCount > 0 && (
-            <div className="ranking-section-pills">
-              <button type="button" className="ranking-anchor-pill" onClick={() => scrollToSection('sec-overall')}>
-                总榜 ({filteredOverall.length})
-              </button>
-              <button type="button" className="ranking-anchor-pill" onClick={() => scrollToSection('sec-risers')}>
-                涨幅最大 ({filteredRisers.length})
-              </button>
-              <button type="button" className="ranking-anchor-pill" onClick={() => scrollToSection('sec-new40')}>
-                新进前40 ({filteredNewTop40.length})
-              </button>
-              <button type="button" className="ranking-anchor-pill" onClick={() => scrollToSection('sec-dropped')}>
-                掉出前40 ({filteredDropped.length})
-              </button>
-            </div>
+                {realtime?.windowEndBjLabel && (
+                  <span className="ranking-meta-pill">
+                    <span>榜单窗口：{realtime.windowEndBjLabel}（北京时间）</span>
+                    <span>·</span>
+                    <strong>共 {realtime.items.length} 名</strong>
+                  </span>
+                )}
+
+                <span
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, color: 'var(--candao-text-muted)' }}
+                  title={`下一次自动刷新时间：${new Date(nextSlotMs).toLocaleTimeString()}`}
+                >
+                  <ClockCircleOutlined />
+                  <span>下次自动刷新：{countdownText}</span>
+                </span>
+              </div>
+
+              {realtime && realtime.items.length > 40 && !keyword.trim() && (
+                <button
+                  type="button"
+                  className="ranking-anchor-pill"
+                  onClick={() => setShowAll100((v) => !v)}
+                >
+                  {showAll100 ? '仅显示前 40 名' : `显示全部 ${realtime.items.length} 名`}
+                </button>
+              )}
+            </>
+          ) : (
+            <>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                {tab === 'daily' && daily && (
+                  <span className="ranking-meta-pill">
+                    <span>{daily.rangeLabel}</span>
+                    <span>·</span>
+                    <strong>实记 {daily.snapshotCount} 期</strong>
+                  </span>
+                )}
+                {tab === 'weekly' && weekly && (
+                  <span className="ranking-meta-pill">
+                    <span>{weekly.rangeLabel}</span>
+                    <span>·</span>
+                    <strong>实记 {weekly.snapshotCount} 期</strong>
+                  </span>
+                )}
+                {status && (
+                  <span style={{ fontSize: 11.5, color: 'var(--candao-text-muted)' }}>
+                    本地累计 {status.totalSnapshots} 期（本地抓 {status.localSnapshots} / 中转 {status.relaySnapshots}）
+                  </span>
+                )}
+              </div>
+
+              {tab === 'daily' && daily && daily.snapshotCount > 0 && (
+                <div className="ranking-section-pills">
+                  <button type="button" className="ranking-anchor-pill" onClick={() => scrollToSection('sec-overall')}>
+                    总榜 ({filteredOverall.length})
+                  </button>
+                  <button type="button" className="ranking-anchor-pill" onClick={() => scrollToSection('sec-risers')}>
+                    涨幅最大 ({filteredRisers.length})
+                  </button>
+                  <button type="button" className="ranking-anchor-pill" onClick={() => scrollToSection('sec-new40')}>
+                    新进前40 ({filteredNewTop40.length})
+                  </button>
+                  <button type="button" className="ranking-anchor-pill" onClick={() => scrollToSection('sec-dropped')}>
+                    掉出前40 ({filteredDropped.length})
+                  </button>
+                </div>
+              )}
+            </>
           )}
         </div>
       </div>
 
       {/* 内容主体 */}
       <div className="ranking-body" ref={bodyRef}>
-        {loading && !daily && !weekly ? (
+        {tab === 'realtime' ? (
+          <>
+            {/* 实时抓取失败降级横幅 */}
+            {realtime && !realtime.isLive && realtime.fallbackError && (
+              <div className="ranking-fallback-banner">
+                <div className="ranking-fallback-banner-text">
+                  <div style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <WarningOutlined />
+                    <span>
+                      {realtime.windowEndBjLabel
+                        ? `实时抓取失败，显示本地最新数据（${realtime.windowEndBjLabel}）`
+                        : '实时抓取失败，本地暂无历史快照'}
+                    </span>
+                  </div>
+                  <div className="ranking-fallback-reason">失败原因：{realtime.fallbackError}</div>
+                </div>
+                <button
+                  type="button"
+                  className="btn-succubus btn-succubus-primary"
+                  disabled={realtimeLoading}
+                  onClick={() => loadRealtime({ skipCrawl: false, isManual: true })}
+                  style={{ fontSize: 12, padding: '5px 14px' }}
+                >
+                  {realtimeLoading ? '重试中...' : '重试'}
+                </button>
+              </div>
+            )}
+
+            {!realtime && realtimeLoading ? (
+              <div className="ranking-empty">
+                <SyncOutlined spin style={{ fontSize: 28, color: '#FF6B9D' }} />
+                <div>正在抓取 FANZA 实时榜单前 100 名...</div>
+              </div>
+            ) : !realtime || realtime.items.length === 0 ? (
+              <div className="ranking-empty">
+                <ThunderboltOutlined style={{ fontSize: 36, color: '#9B59B6' }} />
+                <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--candao-text)' }}>暂无实时榜单数据</div>
+                <div style={{ fontSize: 12 }}>请检查代理设置后点击下方按钮重试</div>
+                <button
+                  type="button"
+                  className="btn-succubus btn-succubus-primary"
+                  disabled={realtimeLoading}
+                  onClick={() => loadRealtime({ skipCrawl: false, isManual: true })}
+                >
+                  {realtimeLoading ? '抓取中...' : '立即抓取'}
+                </button>
+              </div>
+            ) : (
+              <section className="ranking-section">
+                <div className="ranking-section-header">
+                  <div className="ranking-section-title">
+                    <span className="ranking-section-accent" />
+                    <ThunderboltOutlined style={{ color: '#FF6B9D' }} />
+                    <span>FANZA 2D AV 实时排名</span>
+                  </div>
+                  <div className="ranking-section-sub">
+                    当前展示 {filteredRealtime.length} / {realtime.items.length} 名 · 与上一期快照实时对比
+                  </div>
+                </div>
+
+                {filteredRealtime.length === 0 ? (
+                  <div style={{ color: 'var(--candao-text-muted)', fontSize: 13 }}>无匹配搜索条件的作品</div>
+                ) : (
+                  <div className="ranking-card-grid">
+                    {filteredRealtime.map((item) => {
+                      const displayTitle = item.work.titleZh || item.work.title
+                      const isNewRelease = item.work.releaseStatus === 'NEW_RELEASE'
+                      return (
+                        <div
+                          key={item.work.id}
+                          className={`ranking-card ${item.rank <= 3 ? `top-${item.rank}` : ''}`}
+                        >
+                          <RankingCover
+                            work={item.work}
+                            badgeText={`#${item.rank}`}
+                            badgeRank={item.rank}
+                            saleName={item.saleName}
+                            onOpenExternal={handleOpenExternal}
+                            onOpenVideo={onOpenVideo}
+                          />
+
+                          <div className="ranking-card-body">
+                            <div className="ranking-notation-row">
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                {renderRealtimeDiff(item)}
+                                {item.work.exclusive && (
+                                  <span className="ranking-flag-tag exclusive">独占</span>
+                                )}
+                                {isNewRelease && (
+                                  <span className="ranking-flag-tag new-release">新作</span>
+                                )}
+                              </div>
+                              {item.reviewAvg !== null && item.reviewTotal !== null && item.reviewTotal > 0 && (
+                                <span className="ranking-rating-chip" title={`评分 ${item.reviewAvg.toFixed(2)}（${item.reviewTotal} 条评论）`}>
+                                  <StarFilled style={{ fontSize: 11 }} />
+                                  <span>{item.reviewAvg.toFixed(1)}</span>
+                                  <span style={{ color: 'var(--candao-text-muted)', fontWeight: 400, fontSize: 11 }}>
+                                    ({item.reviewTotal})
+                                  </span>
+                                </span>
+                              )}
+                            </div>
+
+                            <div
+                              className="ranking-title"
+                              title={displayTitle}
+                              onClick={() => handleOpenExternal(item.work.url)}
+                            >
+                              {displayTitle}
+                            </div>
+
+                            {item.work.actressesZh.length > 0 && (
+                              <div className="ranking-actresses">
+                                {item.work.actressesZh.slice(0, 4).map((name, i) => (
+                                  <span key={`${name}-${i}`} className="ranking-actress-tag">
+                                    {name}
+                                  </span>
+                                ))}
+                                {item.work.actressesZh.length > 4 && (
+                                  <span className="ranking-actress-tag">+{item.work.actressesZh.length - 4}</span>
+                                )}
+                              </div>
+                            )}
+
+                            {item.work.genresZh.length > 0 && (
+                              <div className="ranking-genres">
+                                {item.work.genresZh.slice(0, 6).map((g, i) => (
+                                  <span key={`${g}-${i}`} className="ranking-genre-tag">
+                                    {g}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+
+                            <div className="ranking-stats-footer">
+                              <div className="ranking-metrics">
+                                {renderWishlist(item.wishlist, item.wishlistDelta)}
+                                {renderPrice(item.priceEffective, item.priceRegular)}
+                              </div>
+                              {renderLibraryAction(item.work)}
+                            </div>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+
+                {realtime.items.length > 40 && !keyword.trim() && (
+                  <div className="ranking-show-all-wrap">
+                    <button
+                      type="button"
+                      className="btn-succubus btn-succubus-secondary"
+                      onClick={() => setShowAll100((v) => !v)}
+                    >
+                      {showAll100 ? '收起，仅显示前 40 名' : `展开显示全部 ${realtime.items.length} 名`}
+                    </button>
+                  </div>
+                )}
+              </section>
+            )}
+          </>
+        ) : loading && !daily && !weekly ? (
           <div className="ranking-empty">
             <SyncOutlined spin style={{ fontSize: 28, color: '#FF6B9D' }} />
             <div>正在加载榜单数据...</div>

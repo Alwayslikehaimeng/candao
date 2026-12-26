@@ -620,18 +620,34 @@ function connectToPipeWithRetry(pipePath: string, retries = 35, delayMs = 100): 
   setTimeout(tryOnce, 80)
 }
 
-export async function playWithMpvOrDefault(filePath: string): Promise<string> {
+export interface MpvPlayOptions {
+  title?: string
+  subtitleUrls?: string[]
+  requireMpv?: boolean
+}
+
+export async function playWithMpvOrDefault(
+  filePath: string,
+  options?: MpvPlayOptions
+): Promise<string> {
   if (!filePath) return '文件路径为空'
 
-  if (!currentConfig.enabled) {
+  const requireMpv = Boolean(options?.requireMpv)
+
+  if (!currentConfig.enabled && !requireMpv) {
     return shell.openPath(filePath)
   }
 
   const mpvExe = resolveEffectiveMpvPath()
   if (!mpvExe || !existsSync(mpvExe)) {
+    if (requireMpv) {
+      return '加密视频需要通过 MPV 播放器播放，请先在「设置 → 播放控节奏」中配置有效的 mpv.exe 路径'
+    }
     console.warn('[MPV节奏] 未找到 mpv.exe，回退系统默认播放器')
     return shell.openPath(filePath)
   }
+
+  const subtitleUrls = (options?.subtitleUrls || []).filter(Boolean)
 
   // 若已有活跃 MPV 实例，直接无缝切片并重置本场节奏计时
   if (connected && ipcSocket && !ipcSocket.destroyed) {
@@ -642,6 +658,17 @@ export async function playWithMpvOrDefault(filePath: string): Promise<string> {
     eofReached = false
     resetIntervalCountdown()
     sendIpc({ command: ['loadfile', filePath, 'replace'] })
+    if (options?.title) {
+      sendIpc({ command: ['set_property', 'force-media-title', options.title] })
+    }
+    if (subtitleUrls.length > 0) {
+      // 等 loadfile 初始化后挂载解密字幕流
+      setTimeout(() => {
+        subtitleUrls.forEach((url, idx) => {
+          sendIpc({ command: ['sub-add', url, idx === 0 ? 'select' : 'auto'] })
+        })
+      }, 350)
+    }
     sendIpc({ command: ['set_property', 'pause', false] })
     broadcastStatus()
     return ''
@@ -652,8 +679,17 @@ export async function playWithMpvOrDefault(filePath: string): Promise<string> {
       ? `\\\\.\\pipe\\candao-mpv-${process.pid}-${++pipeSeq}`
       : `/tmp/candao-mpv-${process.pid}-${++pipeSeq}.sock`
 
+  const args: string[] = [`--input-ipc-server=${pipePath}`]
+  if (options?.title) {
+    args.push(`--force-media-title=${options.title}`)
+  }
+  for (const subUrl of subtitleUrls) {
+    args.push(`--sub-file=${subUrl}`)
+  }
+  args.push('--', filePath)
+
   try {
-    const child = spawn(mpvExe, [`--input-ipc-server=${pipePath}`, '--', filePath], {
+    const child = spawn(mpvExe, args, {
       detached: true,
       stdio: 'ignore',
       windowsHide: false
@@ -662,6 +698,9 @@ export async function playWithMpvOrDefault(filePath: string): Promise<string> {
     connectToPipeWithRetry(pipePath)
     return ''
   } catch (err: any) {
+    if (requireMpv) {
+      return `启动 MPV 播放加密视频失败: ${err?.message || err}`
+    }
     console.error('[MPV节奏] 启动 MPV 失败，回退默认播放器:', err?.message || err)
     return shell.openPath(filePath)
   }

@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readdirSync, statSync, unlinkSync } from 'fs'
 import { join } from 'path'
 import { getVideo, listVideos } from '../database/video'
 import { probeVideo } from '../ffprobe/probe'
+import { issueVaultStreamForVideo } from '../vault/vault-manager'
 import type { PreviewSpriteInfo, PreviewBatchProgress } from '../../shared/types'
 
 export const SPRITE_FRAMES = 12
@@ -129,10 +130,13 @@ export async function ensurePreviewSprite(videoId: number): Promise<PreviewSprit
         return { exists: true, path: spritePath, frames: SPRITE_FRAMES, duration: video.duration || 0 }
       }
 
+      const vaultStream = video.is_encrypted ? issueVaultStreamForVideo(video.id) : null
+      const mediaInput = vaultStream ? vaultStream.videoUrl : video.file_path
+
       let duration = video.duration || 0
       if (!duration || duration <= 0) {
         try {
-          const probed = await probeVideo(video.file_path)
+          const probed = await probeVideo(mediaInput)
           duration = probed.duration || 0
         } catch {
           duration = 0
@@ -142,7 +146,7 @@ export async function ensurePreviewSprite(videoId: number): Promise<PreviewSprit
         return { exists: false, path: null, frames: SPRITE_FRAMES, duration }
       }
 
-      const ok = await runFfmpegSprite(video.file_path, duration, spritePath)
+      const ok = await runFfmpegSprite(mediaInput, duration, spritePath)
       return {
         exists: ok,
         path: ok ? spritePath : null,

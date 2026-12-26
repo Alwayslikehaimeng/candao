@@ -14,6 +14,7 @@ import {
 } from './utils/mpv-pace'
 import { shutdownManagedOllama } from './utils/ollama-manager'
 import { rankingManager } from './ranking/ranking-manager'
+import { initVault, shutdownVault } from './vault/vault-manager'
 
 let mainWindow: BrowserWindow | null = null
 let tray: Tray | null = null
@@ -106,28 +107,37 @@ function showMainWindow(): void {
 function updateTrayMenu(): void {
   if (!tray) return
   const paused = workflowManager.isPaused()
+  const hasTasks = workflowManager.hasActiveTasks() || paused
   const paceStatus = getMpvPaceStatus()
-  const menu = Menu.buildFromTemplate([
-    { label: '打开喰导主界面', click: () => showMainWindow() },
+  const items: Electron.MenuItemConstructorOptions[] = [
+    { label: '打开主界面', click: () => showMainWindow() },
     { type: 'separator' },
     {
-      label: paceStatus.config.intervalEnabled ? 'MPV 间歇节拍：已开启（点击关闭）' : 'MPV 间歇节拍：已关闭（点击开启）',
+      label: 'MPV 间歇节拍',
+      type: 'checkbox',
+      checked: paceStatus.config.intervalEnabled,
       click: () => {
         toggleIntervalModeFromTray()
         updateTrayMenu()
       }
-    },
-    {
-      label: paused ? '恢复加工队列' : '暂停加工队列（释放显卡）',
+    }
+  ]
+
+  if (hasTasks) {
+    items.push({
+      label: paused ? '恢复字幕队列' : '暂停字幕队列',
       click: () => {
         if (workflowManager.isPaused()) workflowManager.resumeQueue()
         else workflowManager.pauseQueue()
         updateTrayMenu()
       }
-    },
+    })
+  }
+
+  items.push(
     { type: 'separator' },
     {
-      label: '彻底退出（保存断点并停止后台任务）',
+      label: '退出',
       click: () => {
         isQuitting = true
         rankingManager.shutdown()
@@ -135,8 +145,9 @@ function updateTrayMenu(): void {
         app.quit()
       }
     }
-  ])
-  tray.setContextMenu(menu)
+  )
+
+  tray.setContextMenu(Menu.buildFromTemplate(items))
 }
 
 function createTray(): void {
@@ -277,6 +288,7 @@ app.whenReady().then(async () => {
   }
 
   await initDatabase()
+  await initVault()
   registerIpcHandlers()
   workflowManager.init()
   rankingManager.init()
@@ -301,6 +313,7 @@ app.whenReady().then(async () => {
 app.on('will-quit', () => {
   disposeBossKey()
   disposeMpvPace()
+  shutdownVault()
   shutdownManagedOllama()
 })
 

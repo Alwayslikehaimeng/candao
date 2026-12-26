@@ -9,7 +9,9 @@ import type {
   DailyRankingReport,
   WeeklyRankingEntry,
   WeeklyRankingReport,
-  RankingAvailablePeriods
+  RankingAvailablePeriods,
+  RealtimeRankingItem,
+  RealtimeRankingReport
 } from '../../shared/types'
 
 export interface RankingWorkRecord {
@@ -1109,6 +1111,137 @@ export function getWeeklyRankingReport(weekKey: string): {
       rangeEndUtc: endUtc,
       rangeLabel,
       snapshotCount,
+      items
+    },
+    missing
+  }
+}
+
+/** 获取本地最新一期快照，并与紧挨着的上一期对比名次变化与收藏数变化 */
+export function getLatestRealtimeSnapshot(options: {
+  isLive: boolean
+  fallbackError: string | null
+}): {
+  report: RealtimeRankingReport
+  missing: MissingTranslations
+} {
+  const snaps = queryAll(
+    'SELECT window_end_utc, fetched_at_utc, source FROM ranking_snapshots ORDER BY window_end_utc DESC LIMIT 2'
+  )
+  const nowIso = new Date().toISOString()
+
+  if (snaps.length === 0) {
+    return {
+      report: {
+        windowEndUtc: null,
+        windowEndBjLabel: '',
+        fetchedAtUtc: null,
+        prevWindowEndUtc: null,
+        snapshotSource: null,
+        isLive: options.isLive,
+        fallbackError: options.fallbackError,
+        refreshedAtIso: nowIso,
+        items: []
+      },
+      missing: { titles: [], genres: [], actresses: [] }
+    }
+  }
+
+  const latest = snaps[0]
+  const prev = snaps.length > 1 ? snaps[1] : null
+  const latestWindow = String(latest.window_end_utc)
+  const prevWindow = prev ? String(prev.window_end_utc) : null
+
+  const latestRows = queryAll(
+    `SELECT rank, work_id, wishlist, review_avg, review_total,
+            price_effective, price_regular, sale_name, sale_end_at
+     FROM ranking_items
+     WHERE window_end_utc = ?
+     ORDER BY rank ASC
+     LIMIT 100`,
+    [latestWindow]
+  )
+
+  const prevMap = new Map<string, { rank: number; wishlist: number | null }>()
+  if (prevWindow) {
+    const prevRows = queryAll(
+      `SELECT rank, work_id, wishlist FROM ranking_items WHERE window_end_utc = ?`,
+      [prevWindow]
+    )
+    for (const r of prevRows) {
+      prevMap.set(String(r.work_id), {
+        rank: Number(r.rank),
+        wishlist: r.wishlist !== null && r.wishlist !== undefined ? Number(r.wishlist) : null
+      })
+    }
+  }
+
+  const transMap = loadTranslationsMap()
+  const libMap = loadLibraryCodeMap()
+  const { views, missing } = loadWorkViews(
+    latestRows.map((r) => String(r.work_id)),
+    transMap,
+    libMap
+  )
+
+  const items: RealtimeRankingItem[] = latestRows.map((r) => {
+    const workId = String(r.work_id)
+    const rank = Number(r.rank)
+    const wishlist = r.wishlist !== null && r.wishlist !== undefined ? Number(r.wishlist) : 0
+    const prevInfo = prevWindow ? prevMap.get(workId) : undefined
+
+    let diffStatus: RealtimeRankingItem['diffStatus'] = 'none'
+    let prevRank: number | null = null
+    let rankDelta: number | null = null
+    let wishlistDelta: number | null = null
+
+    if (prevWindow) {
+      if (!prevInfo) {
+        diffStatus = 'new'
+      } else {
+        prevRank = prevInfo.rank
+        rankDelta = prevInfo.rank - rank
+        if (rankDelta > 0) diffStatus = 'up'
+        else if (rankDelta < 0) diffStatus = 'down'
+        else diffStatus = 'same'
+
+        if (prevInfo.wishlist !== null && r.wishlist !== null && r.wishlist !== undefined) {
+          wishlistDelta = wishlist - prevInfo.wishlist
+        }
+      }
+    }
+
+    return {
+      rank,
+      work: views.get(workId) || makeFallbackWorkView(workId, libMap),
+      prevRank,
+      rankDelta,
+      diffStatus,
+      wishlist,
+      wishlistDelta,
+      reviewAvg: r.review_avg !== null && r.review_avg !== undefined ? Number(r.review_avg) : null,
+      reviewTotal: r.review_total !== null && r.review_total !== undefined ? Number(r.review_total) : null,
+      priceEffective: r.price_effective !== null && r.price_effective !== undefined ? Number(r.price_effective) : null,
+      priceRegular: r.price_regular !== null && r.price_regular !== undefined ? Number(r.price_regular) : null,
+      saleName: r.sale_name ? String(r.sale_name) : null,
+      saleEndAt: r.sale_end_at ? String(r.sale_end_at) : null
+    }
+  })
+
+  const rawSource = String(latest.source || '')
+  const snapshotSource: 'local' | 'relay' | null =
+    rawSource === 'local' ? 'local' : rawSource === 'relay' ? 'relay' : null
+
+  return {
+    report: {
+      windowEndUtc: latestWindow,
+      windowEndBjLabel: formatBjDateTime(latestWindow),
+      fetchedAtUtc: latest.fetched_at_utc ? String(latest.fetched_at_utc) : null,
+      prevWindowEndUtc: prevWindow,
+      snapshotSource,
+      isLive: options.isLive,
+      fallbackError: options.fallbackError,
+      refreshedAtIso: nowIso,
       items
     },
     missing
