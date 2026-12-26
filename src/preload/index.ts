@@ -21,7 +21,12 @@ import type {
   PreviewBatchProgress,
   PlayHistoryItem,
   AiPromptMode,
-  AiTestResult
+  AiTestResult,
+  RankingConfig,
+  RankingSyncStatus,
+  RankingAvailablePeriods,
+  DailyRankingReport,
+  WeeklyRankingReport
 } from '../shared/types'
 
 const api = {
@@ -200,7 +205,32 @@ const api = {
 
   // 窗口标题栏主题色同步
   setTitleBarTheme: (isDark: boolean): Promise<void> =>
-    ipcRenderer.invoke('window:setTitleBarTheme', isDark)
+    ipcRenderer.invoke('window:setTitleBarTheme', isDark),
+
+  // FANZA 榜单模块
+  getRankingStatus: (): Promise<RankingSyncStatus> =>
+    ipcRenderer.invoke('ranking:getStatus'),
+  saveRankingConfig: (patch: Partial<RankingConfig>): Promise<RankingSyncStatus> =>
+    ipcRenderer.invoke('ranking:saveConfig', patch),
+  syncRankingNow: (
+    force?: boolean
+  ): Promise<{ result: { success: boolean; skipped?: boolean; message: string }; status: RankingSyncStatus }> =>
+    ipcRenderer.invoke('ranking:syncNow', force),
+  crawlRankingNow: (): Promise<{
+    result: { success: boolean; skipped?: boolean; message: string }
+    status: RankingSyncStatus
+  }> => ipcRenderer.invoke('ranking:crawlNow'),
+  getRankingPeriods: (): Promise<RankingAvailablePeriods> =>
+    ipcRenderer.invoke('ranking:getAvailablePeriods'),
+  getDailyRanking: (dateStr: string): Promise<DailyRankingReport> =>
+    ipcRenderer.invoke('ranking:getDaily', dateStr),
+  getWeeklyRanking: (weekKey: string): Promise<WeeklyRankingReport> =>
+    ipcRenderer.invoke('ranking:getWeekly', weekKey),
+  onRankingUpdated: (callback: (status: RankingSyncStatus) => void): (() => void) => {
+    const listener = (_: Electron.IpcRendererEvent, status: RankingSyncStatus) => callback(status)
+    ipcRenderer.on('ranking:updated', listener)
+    return () => ipcRenderer.removeListener('ranking:updated', listener)
+  }
 }
 
 contextBridge.exposeInMainWorld('api', api)

@@ -1,4 +1,4 @@
-import { app, shell, screen, BrowserWindow, Tray, Menu, nativeImage } from 'electron'
+import { app, shell, screen, BrowserWindow, Tray, Menu, Notification, nativeImage } from 'electron'
 import { join } from 'path'
 import { existsSync } from 'fs'
 import { registerIpcHandlers } from './ipc/handlers'
@@ -13,6 +13,7 @@ import {
   toggleIntervalModeFromTray
 } from './utils/mpv-pace'
 import { shutdownManagedOllama } from './utils/ollama-manager'
+import { rankingManager } from './ranking/ranking-manager'
 
 let mainWindow: BrowserWindow | null = null
 let tray: Tray | null = null
@@ -38,6 +39,56 @@ function resolveTrayIconPath(): string {
     if (p && existsSync(p)) return p
   }
   return candidates[0]
+}
+
+function resolveNotificationIconPath(): string {
+  const candidates = app.isPackaged
+    ? [
+        join(process.resourcesPath || '', 'build/icon.png'),
+        join(process.resourcesPath || '', 'icon.png'),
+        join(__dirname, '../../build/icon.png')
+      ]
+    : [
+        join(__dirname, '../../build/icon.png'),
+        join(process.resourcesPath || '', 'build/icon.png'),
+        join(process.resourcesPath || '', 'icon.png')
+      ]
+  for (const p of candidates) {
+    if (p && existsSync(p)) return p
+  }
+  return resolveTrayIconPath()
+}
+
+function showTrayMinimizeNotice(hasBusyWorkflow: boolean): void {
+  const title = hasBusyWorkflow ? '喰导正在后台生成字幕' : '喰导已最小化到系统托盘'
+  const body = hasBusyWorkflow
+    ? '喰译后台字幕任务仍在运行，已最小化到右下角系统托盘。右键托盘可暂停释放显卡或彻底退出。'
+    : 'FANZA 榜单定时抓取与同步将在后台继续运行。双击托盘图标可恢复界面，右键可彻底退出。'
+  const iconPath = resolveNotificationIconPath()
+
+  if (Notification.isSupported()) {
+    const icon = existsSync(iconPath)
+      ? iconPath.toLowerCase().endsWith('.png')
+        ? iconPath
+        : nativeImage.createFromPath(iconPath)
+      : undefined
+    const notification = new Notification({
+      title,
+      body,
+      icon
+    })
+    notification.on('click', () => showMainWindow())
+    notification.show()
+    return
+  }
+
+  tray?.displayBalloon({
+    title,
+    content: body,
+    iconType: 'custom',
+    largeIcon: true,
+    icon: existsSync(iconPath) ? nativeImage.createFromPath(iconPath) : undefined
+  })
 }
 
 function showMainWindow(): void {
@@ -79,6 +130,7 @@ function updateTrayMenu(): void {
       label: '彻底退出（保存断点并停止后台任务）',
       click: () => {
         isQuitting = true
+        rankingManager.shutdown()
         workflowManager.shutdown()
         app.quit()
       }
@@ -189,17 +241,16 @@ function createWindow(): void {
   mainWindow.on('close', (e) => {
     if (isQuitting) return
     const cfg = getWorkflowGeneralConfig()
-    if (cfg.close_to_tray_when_busy && workflowManager.hasActiveTasks()) {
+    const hasBusyWorkflow = cfg.close_to_tray_when_busy && workflowManager.hasActiveTasks()
+    const hasRankingBg = rankingManager.isBackgroundEnabled()
+    if (hasBusyWorkflow || hasRankingBg) {
       e.preventDefault()
       mainWindow?.hide()
       createTray()
       updateTrayMenu()
       if (!trayTipShown && process.platform === 'win32') {
         trayTipShown = true
-        tray?.displayBalloon({
-          title: '喰导正在后台生成字幕',
-          content: '喰译后台字幕任务仍在运行，已最小化到右下角系统托盘。右键托盘可暂停释放显卡或彻底退出。'
-        })
+        showTrayMinimizeNotice(hasBusyWorkflow)
       }
     }
   })
@@ -222,12 +273,13 @@ function createWindow(): void {
 app.whenReady().then(async () => {
   if (!gotTheLock) return
   if (process.platform === 'win32') {
-    app.setAppUserModelId('com.candao')
+    app.setAppUserModelId(app.isPackaged ? 'com.candao.app' : '喰导 CanDao')
   }
 
   await initDatabase()
   registerIpcHandlers()
   workflowManager.init()
+  rankingManager.init()
 
   createTray()
   createWindow()
@@ -254,6 +306,7 @@ app.on('will-quit', () => {
 
 app.on('before-quit', () => {
   isQuitting = true
+  rankingManager.shutdown()
   workflowManager.shutdown()
 })
 

@@ -170,6 +170,57 @@ export async function initDatabase(): Promise<void> {
   try { db.run('ALTER TABLE workflow_tasks DROP COLUMN speed_or_eta') } catch {}
   try { db.run('ALTER TABLE workflow_tasks DROP COLUMN run_subtitle') } catch {}
 
+  // ==================== FANZA 榜单模块新表 ====================
+  db.run(`
+    CREATE TABLE IF NOT EXISTS ranking_snapshots (
+      window_end_utc TEXT PRIMARY KEY,
+      fetched_at_utc TEXT,
+      source TEXT
+    )
+  `)
+
+  db.run(`
+    CREATE TABLE IF NOT EXISTS ranking_items (
+      window_end_utc TEXT,
+      rank INTEGER,
+      work_id TEXT,
+      wishlist INTEGER,
+      review_avg REAL,
+      review_total INTEGER,
+      price_effective INTEGER,
+      price_regular INTEGER,
+      sale_name TEXT,
+      sale_end_at TEXT,
+      PRIMARY KEY (window_end_utc, work_id)
+    )
+  `)
+
+  db.run(`
+    CREATE TABLE IF NOT EXISTS ranking_works (
+      id TEXT PRIMARY KEY,
+      title TEXT,
+      actresses TEXT,
+      genres TEXT,
+      package_medium TEXT,
+      package_large TEXT,
+      url TEXT,
+      exclusive INTEGER,
+      release_status TEXT
+    )
+  `)
+
+  db.run(`
+    CREATE TABLE IF NOT EXISTS ranking_translations (
+      kind TEXT,
+      source_text TEXT,
+      zh_text TEXT,
+      PRIMARY KEY (kind, source_text)
+    )
+  `)
+
+  db.run('CREATE INDEX IF NOT EXISTS idx_ranking_items_work_id ON ranking_items(work_id)')
+  db.run('CREATE INDEX IF NOT EXISTS idx_ranking_items_window_rank ON ranking_items(window_end_utc, rank)')
+
   // 保存数据库
   saveDatabase()
 

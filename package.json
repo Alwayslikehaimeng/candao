@@ -25,7 +25,14 @@
     },
     "files": [
       "out/**/*",
-      "build/icon.ico"
+      "build/icon.ico",
+      "build/icon.png"
+    ],
+    "extraResources": [
+      {
+        "from": "build/icon.png",
+        "to": "build/icon.png"
+      }
     ],
     "win": {
       "icon": "build/icon.ico",

@@ -1,0 +1,235 @@
+import { BrowserWindow } from 'electron'
+import {
+  getRankingConfig,
+  saveRankingConfig,
+  getPersistedRankingState,
+  updatePersistedRankingState
+} from './ranking-config'
+import { crawlFanzaRealtimeRanking, type LocalCrawlResult } from './fanza-ranking-crawler'
+import { syncFromRelayServer, type RelaySyncResult } from './relay-sync'
+import { rankingTranslator } from './ranking-translator'
+import { getRankingDbStats } from '../database/ranking-db'
+import type { RankingConfig, RankingSyncStatus } from '../../shared/types'
+
+const RELAY_SYNC_INTERVAL_MS = 6 * 60 * 60 * 1000 // 6 小时
+
+/** 计算距离下一个「整 10 分钟后第 1 分钟」（:01/:11/:21/:31/:41/:51）的毫秒数 */
+function msUntilNextCrawlSlot(now = new Date()): number {
+  const next = new Date(now.getTime())
+  next.setSeconds(5, 0) // 对齐到 :x1:05，避开接口整点刷新瞬间
+  const currentMin = now.getMinutes()
+  const baseTen = Math.floor(currentMin / 10) * 10
+  let targetMin = baseTen + 1
+  if (currentMin > targetMin || (currentMin === targetMin && now.getSeconds() >= 5)) {
+    targetMin += 10
+  }
+  if (targetMin >= 60) {
+    next.setHours(next.getHours() + 1)
+    next.setMinutes(targetMin - 60)
+  } else {
+    next.setMinutes(targetMin)
+  }
+  const delay = next.getTime() - now.getTime()
+  return Math.max(10_000, delay)
+}
+
+class RankingManager {
+  private crawlTimer: NodeJS.Timeout | null = null
+  private syncTimer: NodeJS.Timeout | null = null
+  private syncing = false
+  private crawling = false
+  private stopped = false
+
+  init(): void {
+    this.stopped = false
+    rankingTranslator.setOnTranslated(() => this.broadcastUpdate())
+
+    const cfg = getRankingConfig()
+    console.log('[榜单模块] 初始化:', {
+      relaySyncEnabled: cfg.relaySyncEnabled,
+      localCrawlEnabled: cfg.localCrawlEnabled,
+      relayUrl: cfg.relayUrl
+    })
+
+    if (cfg.relaySyncEnabled) {
+      // 应用打开时立刻同步一次，之后每 6 小时同步一次
+      this.triggerRelaySync(false).catch(() => {})
+      this.scheduleRelaySync()
+    }
+
+    if (cfg.localCrawlEnabled) {
+      // 应用启动后立刻抓一期，之后每 10 分钟在 :01/:11/:21... 抓一期
+      this.triggerLocalCrawl().catch(() => {})
+      this.scheduleNextLocalCrawl()
+    }
+  }
+
+  shutdown(): void {
+    this.stopped = true
+    if (this.crawlTimer) {
+      clearTimeout(this.crawlTimer)
+      this.crawlTimer = null
+    }
+    if (this.syncTimer) {
+      clearInterval(this.syncTimer)
+      this.syncTimer = null
+    }
+    rankingTranslator.stop()
+    console.log('[榜单模块] 已停止后台调度')
+  }
+
+  isBackgroundEnabled(): boolean {
+    const cfg = getRankingConfig()
+    return cfg.localCrawlEnabled || cfg.relaySyncEnabled
+  }
+
+  private scheduleNextLocalCrawl(): void {
+    if (this.crawlTimer) {
+      clearTimeout(this.crawlTimer)
+      this.crawlTimer = null
+    }
+    if (this.stopped) return
+    const cfg = getRankingConfig()
+    if (!cfg.localCrawlEnabled) return
+
+    const delayMs = msUntilNextCrawlSlot()
+    console.log(`[榜单模块] 下次自动抓取计划在 ${Math.round(delayMs / 1000)} 秒后`)
+    this.crawlTimer = setTimeout(async () => {
+      this.crawlTimer = null
+      if (this.stopped) return
+      const latestCfg = getRankingConfig()
+      if (!latestCfg.localCrawlEnabled) return
+      await this.triggerLocalCrawl().catch(() => {})
+      this.scheduleNextLocalCrawl()
+    }, delayMs)
+  }
+
+  private scheduleRelaySync(): void {
+    if (this.syncTimer) {
+      clearInterval(this.syncTimer)
+      this.syncTimer = null
+    }
+    if (this.stopped) return
+    const cfg = getRankingConfig()
+    if (!cfg.relaySyncEnabled) return
+
+    this.syncTimer = setInterval(() => {
+      if (this.stopped) return
+      const latestCfg = getRankingConfig()
+      if (!latestCfg.relaySyncEnabled) return
+      this.triggerRelaySync(false).catch(() => {})
+    }, RELAY_SYNC_INTERVAL_MS)
+  }
+
+  updateConfig(patch: Partial<RankingConfig>): RankingSyncStatus {
+    const prev = getRankingConfig()
+    const next = saveRankingConfig(patch)
+
+    // 根据开关变化动态启停定时器
+    if (next.localCrawlEnabled) {
+      if (!prev.localCrawlEnabled || !this.crawlTimer) {
+        this.scheduleNextLocalCrawl()
+      }
+    } else if (this.crawlTimer) {
+      clearTimeout(this.crawlTimer)
+      this.crawlTimer = null
+    }
+
+    if (next.relaySyncEnabled) {
+      if (!prev.relaySyncEnabled || !this.syncTimer) {
+        this.scheduleRelaySync()
+      }
+    } else if (this.syncTimer) {
+      clearInterval(this.syncTimer)
+      this.syncTimer = null
+    }
+
+    this.broadcastUpdate()
+    return this.getStatus()
+  }
+
+  async triggerRelaySync(force = false): Promise<RelaySyncResult> {
+    if (this.syncing) {
+      return { success: false, message: '中转同步正在进行中，请稍候' }
+    }
+    this.syncing = true
+    this.broadcastUpdate()
+    try {
+      const res = await syncFromRelayServer(force)
+      return res
+    } finally {
+      this.syncing = false
+      this.broadcastUpdate()
+    }
+  }
+
+  async triggerLocalCrawl(): Promise<LocalCrawlResult> {
+    if (this.crawling) {
+      return { success: false, message: '本地抓取正在进行中，请稍候' }
+    }
+    this.crawling = true
+    this.broadcastUpdate()
+    const nowIso = new Date().toISOString()
+    try {
+      const res = await crawlFanzaRealtimeRanking()
+      updatePersistedRankingState({
+        lastCrawlAt: nowIso,
+        lastCrawlOk: res.success,
+        lastCrawlMessage: res.message
+      })
+      if (res.success && !res.skipped) {
+        console.log(`[FANZA榜单] ${res.message}`)
+      } else if (!res.success) {
+        console.warn(`[FANZA榜单] ${res.message}`)
+      }
+      return res
+    } catch (err: any) {
+      const msg = `抓取异常：${err?.message || err}`
+      console.warn(`[FANZA榜单] ${msg}`)
+      updatePersistedRankingState({
+        lastCrawlAt: nowIso,
+        lastCrawlOk: false,
+        lastCrawlMessage: msg
+      })
+      return { success: false, message: msg }
+    } finally {
+      this.crawling = false
+      this.broadcastUpdate()
+    }
+  }
+
+  getStatus(): RankingSyncStatus {
+    const config = getRankingConfig()
+    const state = getPersistedRankingState()
+    const stats = getRankingDbStats()
+    return {
+      config,
+      syncing: this.syncing,
+      crawling: this.crawling,
+      lastSyncAt: state.lastSyncAt,
+      lastSyncOk: state.lastSyncOk,
+      lastSyncMessage: state.lastSyncMessage,
+      lastManifestGeneratedAt: state.lastManifestGeneratedAt,
+      lastManifestSha256: state.lastManifestSha256,
+      lastCrawlAt: state.lastCrawlAt,
+      lastCrawlOk: state.lastCrawlOk,
+      lastCrawlMessage: state.lastCrawlMessage,
+      totalSnapshots: stats.totalSnapshots,
+      localSnapshots: stats.localSnapshots,
+      relaySnapshots: stats.relaySnapshots,
+      windowStartUtc: stats.windowStartUtc,
+      windowEndUtc: stats.windowEndUtc
+    }
+  }
+
+  broadcastUpdate(): void {
+    const status = this.getStatus()
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) {
+        win.webContents.send('ranking:updated', status)
+      }
+    }
+  }
+}
+
+export const rankingManager = new RankingManager()

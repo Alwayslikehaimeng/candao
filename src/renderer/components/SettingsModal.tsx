@@ -7,6 +7,7 @@ import { useImmersiveStore } from '../stores/immersiveStore'
 import { GRID_COLUMN_OPTIONS, useLayoutStore, type GridColumnOption } from '../stores/layoutStore'
 import YiMuSettingsPanel from './settings/YiMuSettingsPanel'
 import PaceSettingsPanel from './settings/PaceSettingsPanel'
+import RankingSettingsPanel from './settings/RankingSettingsPanel'
 import type {
   ProxyConfig,
   WorkflowGeneralConfig,
@@ -16,7 +17,9 @@ import type {
   MpvPaceConfig,
   MpvPaceStatus,
   AiPromptMode,
-  AiTestResult
+  AiTestResult,
+  RankingConfig,
+  RankingSyncStatus
 } from '../../shared/types'
 
 const BOSS_KEY_PRESETS = ['Alt+Q', 'Alt+W', 'Control+Shift+H', 'F9']
@@ -67,7 +70,7 @@ interface Props {
   onClose: () => void
 }
 
-type SettingsTab = 'basic' | 'pace' | 'yimu' | 'queue'
+type SettingsTab = 'basic' | 'ranking' | 'pace' | 'yimu' | 'queue'
 
 interface BasicAiProfile {
   apiBase: string
@@ -180,6 +183,10 @@ export default function SettingsModal({ open, onClose }: Props) {
   const [mpvPaceCfg, setMpvPaceCfg] = useState<MpvPaceConfig | null>(null)
   const [mpvPaceStatus, setMpvPaceStatus] = useState<MpvPaceStatus | null>(null)
 
+  // 榜单同步设置
+  const [rankingCfg, setRankingCfg] = useState<RankingConfig | null>(null)
+  const [rankingStatus, setRankingStatus] = useState<RankingSyncStatus | null>(null)
+
   const [saving, setSaving] = useState(false)
   const [showApiKey, setShowApiKey] = useState(false)
   const mouseDownOnOverlay = useRef(false)
@@ -236,13 +243,23 @@ export default function SettingsModal({ open, onClose }: Props) {
       window.api.getMpvPaceStatus().then((st) => {
         setMpvPaceStatus(st)
         setMpvPaceCfg(st.config)
+      }),
+      window.api.getRankingStatus().then((st) => {
+        setRankingStatus(st)
+        setRankingCfg(st.config)
       })
     ]).catch((err) => console.error('[SettingsModal] 加载设置失败:', err))
 
     const unsubPace = window.api.onMpvPaceStatusChanged((st) => {
       setMpvPaceStatus(st)
     })
-    return () => unsubPace()
+    const unsubRanking = window.api.onRankingUpdated((st) => {
+      setRankingStatus(st)
+    })
+    return () => {
+      unsubPace()
+      unsubRanking()
+    }
   }, [open])
 
   useEffect(() => {
@@ -336,6 +353,11 @@ export default function SettingsModal({ open, onClose }: Props) {
         setMpvPaceCfg(paceRes.status.config)
         paceError = paceRes.error
       }
+      if (rankingCfg) {
+        const nextRankingSt = await window.api.saveRankingConfig(rankingCfg)
+        setRankingStatus(nextRankingSt)
+        setRankingCfg(nextRankingSt.config)
+      }
       if (bossRes.error || paceError) {
         message.warning(bossRes.error || paceError)
       } else {
@@ -366,6 +388,7 @@ export default function SettingsModal({ open, onClose }: Props) {
 
   const tabs: { key: SettingsTab; label: string }[] = [
     { key: 'basic', label: '喰导基础' },
+    { key: 'ranking', label: '榜单同步' },
     { key: 'pace', label: 'MPV 节奏' },
     { key: 'yimu', label: '喰译字幕' },
     { key: 'queue', label: '队列与托盘' }
@@ -1023,6 +1046,16 @@ export default function SettingsModal({ open, onClose }: Props) {
                 </div>
               )}
             </>
+          )}
+
+          {/* ==================== Tab: 榜单同步 ==================== */}
+          {activeTab === 'ranking' && rankingCfg && (
+            <RankingSettingsPanel
+              cfg={rankingCfg}
+              status={rankingStatus}
+              onChange={(patch) => setRankingCfg((prev) => (prev ? { ...prev, ...patch } : prev))}
+              onStatusChange={setRankingStatus}
+            />
           )}
 
           {/* ==================== Tab 2: MPV 延时控节奏 ==================== */}

@@ -9,7 +9,8 @@ import {
   HistoryOutlined,
   ThunderboltOutlined,
   SwapOutlined,
-  SettingOutlined
+  SettingOutlined,
+  FireOutlined
 } from '@ant-design/icons'
 import { useVideoStore } from './stores/videoStore'
 import { useThemeStore } from './stores/themeStore'
@@ -24,13 +25,14 @@ import TagWallPage from './pages/TagWallPage'
 import TagDetailPage from './pages/TagDetailPage'
 import WorkflowPage from './pages/WorkflowPage'
 import HistoryPage from './pages/HistoryPage'
+import RankingPage from './pages/RankingPage'
 import AddVideoModal from './components/AddVideoModal'
 import SettingsModal from './components/SettingsModal'
 import type { Video } from '../shared/types'
 
 export default function App() {
-  const [currentPage, setCurrentPage] = useState<'home' | 'detail' | 'tagwall' | 'tagdetail' | 'workflow' | 'history'>('home')
-  const [detailReturnPage, setDetailReturnPage] = useState<'home' | 'tagdetail' | 'workflow' | 'history'>('home')
+  const [currentPage, setCurrentPage] = useState<'home' | 'detail' | 'tagwall' | 'tagdetail' | 'workflow' | 'history' | 'ranking'>('home')
+  const [detailReturnPage, setDetailReturnPage] = useState<'home' | 'tagdetail' | 'workflow' | 'history' | 'ranking'>('home')
   const [selectedVideoId, setSelectedVideoId] = useState<number | null>(null)
   const [selectedTag, setSelectedTag] = useState<string | null>(null)
   const { filters, setFilters, refreshVideos } = useVideoStore()
@@ -46,6 +48,8 @@ export default function App() {
   ).length
 
   const [showAdd, setShowAdd] = useState(false)
+  const [addInitialCode, setAddInitialCode] = useState<string | undefined>(undefined)
+  const [addInitialUrl, setAddInitialUrl] = useState<string | undefined>(undefined)
   const [showSettings, setShowSettings] = useState(false)
   const [randomPlaying, setRandomPlaying] = useState(false)
   const [categoryCounts, setCategoryCounts] = useState<Record<string, number>>({ all: 0, av: 0, fc2: 0, other: 0 })
@@ -186,6 +190,14 @@ export default function App() {
                 <span className="sidebar-item-icon"><HistoryOutlined /></span>
                 {!sidebarCollapsed && <span className="sidebar-item-label">观看记录</span>}
               </div>
+              <div
+                className={`sidebar-item ${currentPage === 'ranking' ? 'active' : ''}`}
+                onClick={() => setCurrentPage('ranking')}
+                title={sidebarCollapsed ? 'FANZA 榜单' : undefined}
+              >
+                <span className="sidebar-item-icon"><FireOutlined /></span>
+                {!sidebarCollapsed && <span className="sidebar-item-label">榜单</span>}
+              </div>
             </div>
 
             <div className="sidebar-divider" />
@@ -239,7 +251,11 @@ export default function App() {
 
           <button
             className="sidebar-add-btn"
-            onClick={() => setShowAdd(true)}
+            onClick={() => {
+              setAddInitialCode(undefined)
+              setAddInitialUrl(undefined)
+              setShowAdd(true)
+            }}
             title={sidebarCollapsed ? '添加视频' : undefined}
           >
             <span>＋</span>
@@ -275,9 +291,33 @@ export default function App() {
               }}
             />
           )}
+          {currentPage === 'ranking' && (
+            <RankingPage
+              onOpenVideo={(vid) => {
+                setDetailReturnPage('ranking')
+                setSelectedVideoId(vid)
+                setCurrentPage('detail')
+              }}
+              onAddToLibrary={(code, url) => {
+                setAddInitialCode(code)
+                setAddInitialUrl(url)
+                setShowAdd(true)
+              }}
+            />
+          )}
         </main>
 
-        <AddVideoModal open={showAdd} onClose={() => setShowAdd(false)} onRefresh={() => { refreshVideos(); loadCategoryCounts() }} />
+        <AddVideoModal
+          open={showAdd}
+          initialCode={addInitialCode}
+          initialUrl={addInitialUrl}
+          onClose={() => {
+            setShowAdd(false)
+            setAddInitialCode(undefined)
+            setAddInitialUrl(undefined)
+          }}
+          onRefresh={() => { refreshVideos(); loadCategoryCounts() }}
+        />
         <SettingsModal open={showSettings} onClose={() => setShowSettings(false)} />
       </div>
     </>

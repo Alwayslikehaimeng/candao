@@ -342,3 +342,139 @@ export interface MpvPaceStatus {
   activePlaySeconds: number
   nextIntervalIn: number | null
 }
+
+// ==================== FANZA 榜单模块类型 ====================
+
+export interface RankingConfig {
+  relayUrl: string
+  relayToken: string
+  relaySyncEnabled: boolean
+  localCrawlEnabled: boolean
+}
+
+export interface RankingSyncStatus {
+  config: RankingConfig
+  syncing: boolean
+  crawling: boolean
+  lastSyncAt: string | null
+  lastSyncOk: boolean | null
+  lastSyncMessage: string | null
+  lastManifestGeneratedAt: string | null
+  lastManifestSha256: string | null
+  lastCrawlAt: string | null
+  lastCrawlOk: boolean | null
+  lastCrawlMessage: string | null
+  totalSnapshots: number
+  localSnapshots: number
+  relaySnapshots: number
+  windowStartUtc: string | null
+  windowEndUtc: string | null
+}
+
+export interface RankingWorkView {
+  id: string
+  displayCode: string
+  title: string
+  titleZh: string | null
+  actresses: string[]
+  actressesZh: string[]
+  genres: string[]
+  genresZh: string[]
+  packageMedium: string
+  packageLarge: string
+  url: string
+  exclusive: boolean
+  releaseStatus: string
+  libraryVideoId: number | null
+}
+
+export interface DailyOverallEntry {
+  work: RankingWorkView
+  bestRank: number
+  firstRank: number
+  latestRank: number | null
+  trendLabel: string
+  rankNotation: string
+  wishlistLatest: number
+  wishlistDelta: number
+  reviewAvg: number | null
+  reviewTotal: number | null
+  priceEffective: number | null
+  priceRegular: number | null
+  saleName: string | null
+  saleEndAt: string | null
+  top40Count: number
+}
+
+export interface DailyRiserEntry {
+  work: RankingWorkView
+  firstRank: number | null // null 表示窗口首期未进前100（按101计）
+  bestRank: number
+  rise: number
+  latestRank: number | null
+  wishlistLatest: number
+  wishlistDelta: number
+}
+
+export interface DailyNewTop40Entry {
+  work: RankingWorkView
+  firstTop40AtUtc: string
+  firstTop40Rank: number
+  bestRank: number
+  latestRank: number | null
+  wishlistLatest: number
+  wishlistDelta: number
+}
+
+export interface DailyDroppedTop40Entry {
+  work: RankingWorkView
+  prevRank: number
+  latestRank: number | null
+  bestRank: number
+  wishlistLatest: number
+  wishlistDelta: number
+}
+
+export interface DailyRankingReport {
+  date: string
+  rangeStartUtc: string
+  rangeEndUtc: string
+  rangeLabel: string
+  snapshotCount: number
+  firstSnapshotUtc: string | null
+  lastSnapshotUtc: string | null
+  overall: DailyOverallEntry[]
+  topRisers: DailyRiserEntry[]
+  newTop40: DailyNewTop40Entry[]
+  droppedTop40: DailyDroppedTop40Entry[]
+}
+
+export interface WeeklyRankingEntry {
+  weekRank: number
+  work: RankingWorkView
+  score: number
+  bestRank: number
+  top10Count: number
+  top40Count: number
+  wishlistLatest: number
+  wishlistDelta: number
+  reviewAvg: number | null
+  reviewTotal: number | null
+  priceEffective: number | null
+  priceRegular: number | null
+  saleName: string | null
+}
+
+export interface WeeklyRankingReport {
+  weekKey: string // 'recent7' 或 'YYYY-MM-DD'（周一日期）
+  rangeStartUtc: string
+  rangeEndUtc: string
+  rangeLabel: string
+  snapshotCount: number
+  items: WeeklyRankingEntry[]
+}
+
+export interface RankingAvailablePeriods {
+  dates: { date: string; snapshotCount: number }[]
+  weeks: { key: string; label: string; snapshotCount: number }[]
+}

@@ -20,7 +20,12 @@ import type {
   PreviewBatchProgress,
   PlayHistoryItem,
   AiPromptMode,
-  AiTestResult
+  AiTestResult,
+  RankingConfig,
+  RankingSyncStatus,
+  RankingAvailablePeriods,
+  DailyRankingReport,
+  WeeklyRankingReport
 } from '../../shared/types'
 
 interface ElectronAPI {
@@ -118,6 +123,20 @@ interface ElectronAPI {
   clearPlayHistory: () => Promise<void>
 
   setTitleBarTheme: (isDark: boolean) => Promise<void>
+
+  getRankingStatus: () => Promise<RankingSyncStatus>
+  saveRankingConfig: (patch: Partial<RankingConfig>) => Promise<RankingSyncStatus>
+  syncRankingNow: (
+    force?: boolean
+  ) => Promise<{ result: { success: boolean; skipped?: boolean; message: string }; status: RankingSyncStatus }>
+  crawlRankingNow: () => Promise<{
+    result: { success: boolean; skipped?: boolean; message: string }
+    status: RankingSyncStatus
+  }>
+  getRankingPeriods: () => Promise<RankingAvailablePeriods>
+  getDailyRanking: (dateStr: string) => Promise<DailyRankingReport>
+  getWeeklyRanking: (weekKey: string) => Promise<WeeklyRankingReport>
+  onRankingUpdated: (callback: (status: RankingSyncStatus) => void) => () => void
 }
 
 declare global {

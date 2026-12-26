@@ -7,9 +7,11 @@ interface Props {
   open: boolean
   onClose: () => void
   onRefresh: () => void
+  initialCode?: string
+  initialUrl?: string
 }
 
-export default function AddVideoModal({ open, onClose, onRefresh }: Props) {
+export default function AddVideoModal({ open, onClose, onRefresh, initialCode, initialUrl }: Props) {
   const [category, setCategory] = useState<string>('av')
   const [code, setCode] = useState('')
   const [filePath, setFilePath] = useState('')
@@ -35,6 +37,14 @@ export default function AddVideoModal({ open, onClose, onRefresh }: Props) {
 
   useEffect(() => {
     if (open) {
+      if (initialCode) {
+        setCategory('av')
+        setCode(initialCode)
+        setSkipFetch(false)
+      }
+      if (initialUrl) {
+        setSourceUrl(initialUrl)
+      }
       window.api
         .getWorkflowGeneralConfig()
         .then((cfg) => {
@@ -42,7 +52,7 @@ export default function AddVideoModal({ open, onClose, onRefresh }: Props) {
         })
         .catch(() => {})
     }
-  }, [open])
+  }, [open, initialCode, initialUrl])
 
   if (!open) return null
 
