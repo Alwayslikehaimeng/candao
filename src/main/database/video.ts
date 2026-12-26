@@ -1,21 +1,36 @@
 import { getDb, saveDatabase, getCoversDir } from './schema'
 import { existsSync, unlinkSync } from 'fs'
 import { join } from 'path'
-import type { Video, VideoFilters, Actor, Tag, TagWithCount, SampleImage } from '../../shared/types'
+import { app } from 'electron'
+import type { Video, VideoFilters, Actor, Tag, TagWithCount, SampleImage, PlayHistoryItem } from '../../shared/types'
+
+// 允许排序和更新的列白名单（防止 SQL 拼接注入或误改主键）
+const ALLOWED_SORT_COLUMNS = new Set([
+  'created_at', 'release_date', 'rating', 'title', 'duration', 'series', 'play_count', 'last_played_at'
+])
+const ALLOWED_UPDATE_COLUMNS = new Set([
+  'code', 'category', 'title', 'cover_path', 'file_path', 'duration', 'resolution',
+  'release_date', 'maker', 'director', 'rating', 'ratingCount', 'description',
+  'fanza_url', 'series', 'label', 'video_type', 'product_code', 'source',
+  'video_dmm_id', 'file_size', 'frame_rate'
+])
 
 // 辅助函数：将查询结果转为对象数组
 function queryAll(sql: string, params: any[] = []): any[] {
   const db = getDb()
   const stmt = db.prepare(sql)
-  if (params.length > 0) {
-    stmt.bind(params)
+  try {
+    if (params.length > 0) {
+      stmt.bind(params)
+    }
+    const results: any[] = []
+    while (stmt.step()) {
+      results.push(stmt.getAsObject())
+    }
+    return results
+  } finally {
+    stmt.free()
   }
-  const results: any[] = []
-  while (stmt.step()) {
-    results.push(stmt.getAsObject())
-  }
-  stmt.free()
-  return results
 }
 
 function queryOne(sql: string, params: any[] = []): any | null {
@@ -83,9 +98,13 @@ function buildListSql(filters: VideoFilters = {}): { sql: string; params: any[] 
     sql += ` WHERE ${conditions.join(' AND ')}`
   }
 
-  const sortBy = filters.sortBy || 'created_at'
-  const sortOrder = filters.sortOrder || 'desc'
-  sql += ` ORDER BY v.${sortBy} ${sortOrder}`
+  const sortBy = filters.sortBy && ALLOWED_SORT_COLUMNS.has(filters.sortBy) ? filters.sortBy : 'created_at'
+  const sortOrder = filters.sortOrder === 'asc' ? 'asc' : 'desc'
+  if (sortBy === 'play_count') {
+    sql += ` ORDER BY COALESCE(v.play_count, 0) ${sortOrder}, v.last_played_at DESC`
+  } else {
+    sql += ` ORDER BY v.${sortBy} ${sortOrder}`
+  }
 
   return { sql, params }
 }
@@ -229,6 +248,9 @@ export function updateVideo(
     label: string
     video_type: string
     product_code: string
+    source: string
+    file_size: number
+    frame_rate: number
     actors: string[]
     tags: string[]
   }>
@@ -238,6 +260,7 @@ export function updateVideo(
 
   for (const [key, value] of Object.entries(data)) {
     if (key === 'actors' || key === 'tags') continue
+    if (!ALLOWED_UPDATE_COLUMNS.has(key)) continue
     if (value !== undefined) {
       fields.push(`${key} = ?`)
       values.push(value)
@@ -281,6 +304,14 @@ export function deleteVideo(id: number): void {
       try { unlinkSync(sample.local_path) } catch {}
     }
   }
+
+  // 删除悬停预览雪碧图缓存
+  try {
+    const previewPath = join(app.getPath('userData'), 'previews', `${id}.jpg`)
+    if (existsSync(previewPath)) {
+      unlinkSync(previewPath)
+    }
+  } catch {}
 
   // 删除数据库记录（CASCADE 会自动删除关联表）
   run('DELETE FROM videos WHERE id = ?', [id])
@@ -354,5 +385,101 @@ export function addSampleImages(videoId: number, images: { url?: string; local_p
       [videoId, images[i].url || null, images[i].local_path || null, i]
     )
   }
+  saveDatabase()
+}
+
+export function recordVideoPlayByPath(filePath: string): void {
+  if (!filePath) return
+  const row = queryOne('SELECT id FROM videos WHERE file_path = ?', [filePath]) as { id: number } | null
+  if (!row) return
+  recordVideoPlayById(row.id)
+}
+
+export function recordVideoPlayById(id: number): void {
+  if (!id) return
+  run(
+    `UPDATE videos SET play_count = COALESCE(play_count, 0) + 1, last_played_at = datetime('now', 'localtime') WHERE id = ?`,
+    [id]
+  )
+  run(`INSERT INTO play_history (video_id, played_at) VALUES (?, datetime('now', 'localtime'))`, [id])
+  saveDatabase()
+}
+
+export function listPlayHistory(limit = 200): PlayHistoryItem[] {
+  const rows = queryAll(
+    `SELECT
+       h.id AS history_id,
+       h.video_id,
+       h.played_at,
+       v.code,
+       v.category,
+       v.title,
+       v.cover_path,
+       v.file_path,
+       v.duration,
+       v.rating,
+       COALESCE(v.play_count, 0) AS play_count
+     FROM play_history h
+     JOIN videos v ON v.id = h.video_id
+     ORDER BY h.played_at DESC, h.id DESC
+     LIMIT ?`,
+    [limit]
+  ) as PlayHistoryItem[]
+
+  if (rows.length > 0) return rows
+
+  // 兼容已有 last_played_at 但尚未写入 play_history 的旧记录
+  return queryAll(
+    `SELECT
+       0 AS history_id,
+       v.id AS video_id,
+       v.last_played_at AS played_at,
+       v.code,
+       v.category,
+       v.title,
+       v.cover_path,
+       v.file_path,
+       v.duration,
+       v.rating,
+       COALESCE(v.play_count, 0) AS play_count
+     FROM videos v
+     WHERE v.last_played_at IS NOT NULL
+     ORDER BY v.last_played_at DESC
+     LIMIT ?`,
+    [limit]
+  ) as PlayHistoryItem[]
+}
+
+export function listTopPlayedVideos(limit = 100): PlayHistoryItem[] {
+  return queryAll(
+    `SELECT
+       0 AS history_id,
+       v.id AS video_id,
+       COALESCE(v.last_played_at, '') AS played_at,
+       v.code,
+       v.category,
+       v.title,
+       v.cover_path,
+       v.file_path,
+       v.duration,
+       v.rating,
+       COALESCE(v.play_count, 0) AS play_count
+     FROM videos v
+     WHERE COALESCE(v.play_count, 0) > 0
+     ORDER BY COALESCE(v.play_count, 0) DESC, v.last_played_at DESC
+     LIMIT ?`,
+    [limit]
+  ) as PlayHistoryItem[]
+}
+
+export function deletePlayHistoryItem(historyId: number): void {
+  if (!historyId) return
+  run('DELETE FROM play_history WHERE id = ?', [historyId])
+  saveDatabase()
+}
+
+export function clearPlayHistory(): void {
+  run('DELETE FROM play_history')
+  run('UPDATE videos SET play_count = 0, last_played_at = NULL')
   saveDatabase()
 }

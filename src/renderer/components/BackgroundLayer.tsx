@@ -28,10 +28,22 @@ async function loadMediaItem(item: MediaItem): Promise<void> {
     v.muted = true
     v.preload = 'auto'
     await new Promise<void>((resolve, reject) => {
-      v.oncanplaythrough = () => { v.pause(); v.src = ''; resolve() }
-      v.onerror = () => reject(new Error('video load failed'))
+      const timer = setTimeout(() => {
+        v.oncanplaythrough = null
+        v.onerror = null
+        reject(new Error('timeout'))
+      }, 15000)
+      v.oncanplaythrough = () => {
+        clearTimeout(timer)
+        v.pause()
+        v.src = ''
+        resolve()
+      }
+      v.onerror = () => {
+        clearTimeout(timer)
+        reject(new Error('video load failed'))
+      }
       v.load()
-      setTimeout(() => reject(new Error('timeout')), 15000)
     })
   }
 }
@@ -47,18 +59,19 @@ function waitForVideoReady(video: HTMLVideoElement, timeoutMs = 5000): Promise<b
       resolve(true)
       return
     }
+    const timer = setTimeout(() => {
+      video.removeEventListener('timeupdate', check)
+      resolve(false)
+    }, timeoutMs)
     const check = () => {
       if (video.readyState >= 3 && video.currentTime > 0.1) {
+        clearTimeout(timer)
         video.removeEventListener('timeupdate', check)
         resolve(true)
       }
     }
     video.addEventListener('timeupdate', check)
     video.play().catch(() => {})
-    setTimeout(() => {
-      video.removeEventListener('timeupdate', check)
-      resolve(false)
-    }, timeoutMs)
   })
 }
 
@@ -146,14 +159,11 @@ export default function BackgroundLayer() {
   }
 
   // 壁纸切换
-  useEffect(() => {
-    if (!currentSrc || mode === 'none') return
-    if (transitioning.current) return
-    if (currentDisplaySrc.current === currentSrc) return
+  const startTransition = (src: string, type: 'image' | 'video' | null) => {
+    if (!src || !type || transitioning.current) return
+    if (currentDisplaySrc.current === src) return
 
     transitioning.current = true
-    const src = currentSrc
-    const type = currentType
     const fileUrl = toFileUrl(src)
 
     const finish = () => {
@@ -161,6 +171,11 @@ export default function BackgroundLayer() {
       transitioning.current = false
       promotePreloadedToNext()
       schedulePreload()
+      // 若过渡期间用户又切换了壁纸，补追最新目标
+      const latest = useBgStore.getState()
+      if (latest.mode !== 'none' && latest.currentSrc && latest.currentSrc !== src) {
+        startTransition(latest.currentSrc, latest.currentType)
+      }
     }
 
     if (type === 'image') {
@@ -177,7 +192,11 @@ export default function BackgroundLayer() {
         front.style.transition = 'opacity 800ms cubic-bezier(0.4, 0, 0.2, 1)'
         front.style.opacity = '1'
 
+        let done = false
         const onDone = () => {
+          if (done) return
+          done = true
+          clearTimeout(fallbackTimer)
           front.removeEventListener('transitionend', onDone)
           back.style.backgroundImage = front.style.backgroundImage
           back.style.backgroundSize = 'cover'
@@ -188,10 +207,11 @@ export default function BackgroundLayer() {
           finish()
         }
         front.addEventListener('transitionend', onDone)
-        setTimeout(() => { if (transitioning.current) { front.removeEventListener('transitionend', onDone); onDone() } }, 1000)
+        const fallbackTimer = setTimeout(onDone, 1000)
       }
 
-      if (preloadedSrc === src && preloadedType === 'image') {
+      const storeState = useBgStore.getState()
+      if (storeState.preloadedSrc === src && storeState.preloadedType === 'image') {
         doImageTransition()
       } else {
         const img = new Image()
@@ -235,8 +255,12 @@ export default function BackgroundLayer() {
             standbyLayer.style.opacity = '1'
             activeLayer.style.opacity = '0'
 
+            let done = false
             // 等待 transition 完成
             const onDone = () => {
+              if (done) return
+              done = true
+              clearTimeout(fallbackTimer)
               standbyLayer.removeEventListener('transitionend', onDone)
               // 在新层完全可见后才 pause 旧视频
               activeVideo.pause()
@@ -246,12 +270,7 @@ export default function BackgroundLayer() {
             }
 
             standbyLayer.addEventListener('transitionend', onDone)
-            setTimeout(() => {
-              if (transitioning.current) {
-                standbyLayer.removeEventListener('transitionend', onDone)
-                onDone()
-              }
-            }, 1000)
+            const fallbackTimer = setTimeout(onDone, 1000)
           })
         })
       }
@@ -261,7 +280,12 @@ export default function BackgroundLayer() {
         transitioning.current = false
       }
     }
-  }, [currentSrc, currentType, mode, preloadedSrc, preloadedType])
+  }
+
+  useEffect(() => {
+    if (!currentSrc || mode === 'none') return
+    startTransition(currentSrc, currentType)
+  }, [currentSrc, currentType, mode])
 
   // 首次启动预加载
   useEffect(() => {

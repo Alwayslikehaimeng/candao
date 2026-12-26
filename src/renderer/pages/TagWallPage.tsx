@@ -1,6 +1,6 @@
 import { useEffect, useState, useRef, useMemo } from 'react'
 import { Spin } from 'antd'
-import { SearchOutlined, CloseCircleFilled } from '@ant-design/icons'
+import { SearchOutlined, CloseCircleFilled, TagOutlined } from '@ant-design/icons'
 import { buildTagSearchIndex, matchTag } from '../utils/pinyin'
 import type { TagWithCount } from '../../shared/types'
 import type { TagSearchIndex } from '../utils/pinyin'
@@ -121,7 +121,7 @@ export default function TagWallPage({ onSelectTag }: Props) {
           ) : (
             !loading && (
               <div className="empty-state">
-                <div className="empty-state-icon">🏷️</div>
+                <div className="empty-state-icon"><TagOutlined /></div>
                 <div className="empty-state-title">{searchText ? '未找到匹配标签' : '暂无标签'}</div>
                 <div className="empty-state-desc">{searchText ? '尝试其他关键词' : '添加带标签的视频后，标签会自动出现在这里'}</div>
               </div>

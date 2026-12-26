@@ -10,6 +10,8 @@ interface VideoStore {
   refreshVideos: () => Promise<void>
 }
 
+let latestRequestId = 0
+
 export const useVideoStore = create<VideoStore>((set, get) => ({
   videos: [],
   loading: false,
@@ -26,12 +28,19 @@ export const useVideoStore = create<VideoStore>((set, get) => ({
       return { filters }
     }),
   refreshVideos: async () => {
+    const requestId = ++latestRequestId
     set({ loading: true })
     try {
       const videos = await window.api.listVideos(get().filters)
-      set({ videos })
+      if (requestId === latestRequestId) {
+        set({ videos })
+      }
+    } catch (e) {
+      console.error('[VideoStore] 加载视频列表失败:', e)
     } finally {
-      set({ loading: false })
+      if (requestId === latestRequestId) {
+        set({ loading: false })
+      }
     }
   }
 }))

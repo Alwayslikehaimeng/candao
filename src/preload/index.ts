@@ -1,5 +1,28 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { VideoFilters, Video, ScanResult, CrawlResult, VideoInfo, ProxyConfig, TagWithCount } from '../shared/types'
+import type {
+  VideoFilters,
+  Video,
+  ScanResult,
+  CrawlResult,
+  VideoInfo,
+  ProxyConfig,
+  TagWithCount,
+  WorkflowSnapshot,
+  EnqueueOptions,
+  EnqueueWorkflowResult,
+  LocalSubtitleStatus,
+  WorkflowGeneralConfig,
+  YiMuConfig,
+  YiMuCapabilities,
+  BossKeyConfig,
+  MpvPaceConfig,
+  MpvPaceStatus,
+  PreviewSpriteInfo,
+  PreviewBatchProgress,
+  PlayHistoryItem,
+  AiPromptMode,
+  AiTestResult
+} from '../shared/types'
 
 const api = {
   // 视频 CRUD
@@ -59,6 +82,13 @@ const api = {
   setApiBase: (base: string): Promise<void> => ipcRenderer.invoke('settings:setApiBase', base),
   getModel: (): Promise<string> => ipcRenderer.invoke('settings:getModel'),
   setModel: (model: string): Promise<void> => ipcRenderer.invoke('settings:setModel', model),
+  testAiTranslation: (override?: {
+    apiKey?: string
+    apiBase?: string
+    modelName?: string
+    promptMode?: AiPromptMode
+    useProxy?: boolean
+  }): Promise<AiTestResult> => ipcRenderer.invoke('settings:testAiTranslation', override),
 
   // 文件对话框
   openFileDialog: (forImages?: boolean): Promise<string | null> => ipcRenderer.invoke('dialog:openFile', { forImages }),
@@ -69,7 +99,108 @@ const api = {
 
   // 通用设置
   getSetting: (key: string): Promise<string | null> => ipcRenderer.invoke('settings:get', key),
-  setSetting: (key: string, value: string): Promise<void> => ipcRenderer.invoke('settings:set', key, value)
+  setSetting: (key: string, value: string): Promise<void> => ipcRenderer.invoke('settings:set', key, value),
+
+  // 可执行文件选择器
+  openExecutableDialog: (filters?: { name: string; extensions: string[] }[]): Promise<string | null> =>
+    ipcRenderer.invoke('dialog:openExecutable', filters),
+
+  // 喰译后台字幕队列
+  getWorkflowSnapshot: (): Promise<WorkflowSnapshot> => ipcRenderer.invoke('workflow:getSnapshot'),
+  enqueueWorkflow: (videoIds: number[], options?: EnqueueOptions): Promise<EnqueueWorkflowResult> =>
+    ipcRenderer.invoke('workflow:enqueue', videoIds, options),
+  checkSubtitle: (filePath: string): Promise<LocalSubtitleStatus> =>
+    ipcRenderer.invoke('workflow:checkSubtitle', filePath),
+  pauseWorkflow: (): Promise<WorkflowSnapshot> => ipcRenderer.invoke('workflow:pause'),
+  resumeWorkflow: (): Promise<WorkflowSnapshot> => ipcRenderer.invoke('workflow:resume'),
+  cancelWorkflowTask: (taskId: number): Promise<WorkflowSnapshot> => ipcRenderer.invoke('workflow:cancel', taskId),
+  retryWorkflowTask: (taskId: number): Promise<WorkflowSnapshot> => ipcRenderer.invoke('workflow:retry', taskId),
+  clearFinishedWorkflowTasks: (): Promise<WorkflowSnapshot> => ipcRenderer.invoke('workflow:clearFinished'),
+  clearWorkflowLogs: (): Promise<WorkflowSnapshot> => ipcRenderer.invoke('workflow:clearLogs'),
+  onWorkflowUpdated: (callback: (snapshot: WorkflowSnapshot) => void): (() => void) => {
+    const listener = (_: Electron.IpcRendererEvent, snapshot: WorkflowSnapshot) => callback(snapshot)
+    ipcRenderer.on('workflow:updated', listener)
+    return () => ipcRenderer.removeListener('workflow:updated', listener)
+  },
+  onWorkflowVideoUpdated: (callback: (videoId: number) => void): (() => void) => {
+    const listener = (_: Electron.IpcRendererEvent, videoId: number) => callback(videoId)
+    ipcRenderer.on('workflow:videoUpdated', listener)
+    return () => ipcRenderer.removeListener('workflow:videoUpdated', listener)
+  },
+
+  // 工作流独立配置
+  getWorkflowGeneralConfig: (): Promise<WorkflowGeneralConfig> => ipcRenderer.invoke('workflow:getGeneralConfig'),
+  saveWorkflowGeneralConfig: (patch: Partial<WorkflowGeneralConfig>): Promise<WorkflowGeneralConfig> =>
+    ipcRenderer.invoke('workflow:saveGeneralConfig', patch),
+  getYiMuConfig: (): Promise<YiMuConfig> => ipcRenderer.invoke('workflow:getYiMuConfig'),
+  saveYiMuConfig: (patch: Partial<YiMuConfig>): Promise<YiMuConfig> =>
+    ipcRenderer.invoke('workflow:saveYiMuConfig', patch),
+  probeYiMu: (dirOverride?: string, pythonOverride?: string): Promise<YiMuCapabilities> =>
+    ipcRenderer.invoke('workflow:probeYiMu', dirOverride, pythonOverride),
+
+  // 全局老板键
+  getBossKeyConfig: (): Promise<{ config: BossKeyConfig; registered: boolean }> =>
+    ipcRenderer.invoke('bossKey:getConfig'),
+  saveBossKeyConfig: (
+    patch: Partial<BossKeyConfig>
+  ): Promise<{ config: BossKeyConfig; registered: boolean; error?: string }> =>
+    ipcRenderer.invoke('bossKey:saveConfig', patch),
+  setBossKeySuspended: (suspended: boolean): Promise<void> =>
+    ipcRenderer.invoke('bossKey:setSuspended', suspended),
+
+  // MPV 延时控节奏
+  getMpvPaceStatus: (): Promise<MpvPaceStatus> =>
+    ipcRenderer.invoke('mpvPace:getStatus'),
+  saveMpvPaceConfig: (
+    patch: Partial<MpvPaceConfig>
+  ): Promise<{ status: MpvPaceStatus; error?: string }> =>
+    ipcRenderer.invoke('mpvPace:saveConfig', patch),
+  detectMpvPath: (): Promise<string> =>
+    ipcRenderer.invoke('mpvPace:detectMpv'),
+  toggleMpvCooldown: (): Promise<boolean> =>
+    ipcRenderer.invoke('mpvPace:toggleCooldown'),
+  setMpvPaceShortcutSuspended: (suspended: boolean): Promise<void> =>
+    ipcRenderer.invoke('mpvPace:setShortcutSuspended', suspended),
+  onMpvPaceStatusChanged: (callback: (status: MpvPaceStatus) => void): (() => void) => {
+    const listener = (_: Electron.IpcRendererEvent, status: MpvPaceStatus) => callback(status)
+    ipcRenderer.on('mpvPace:statusChanged', listener)
+    return () => ipcRenderer.removeListener('mpvPace:statusChanged', listener)
+  },
+
+  // 卡片悬停雪碧图预览
+  getPreviewSprite: (videoId: number): Promise<PreviewSpriteInfo> =>
+    ipcRenderer.invoke('preview:getSprite', videoId),
+  ensurePreviewSprite: (videoId: number): Promise<PreviewSpriteInfo> =>
+    ipcRenderer.invoke('preview:ensureSprite', videoId),
+  startBatchPreview: (): Promise<PreviewBatchProgress> =>
+    ipcRenderer.invoke('preview:generateAll'),
+  stopBatchPreview: (): Promise<PreviewBatchProgress> =>
+    ipcRenderer.invoke('preview:stopBatch'),
+  getPreviewBatchProgress: (): Promise<PreviewBatchProgress> =>
+    ipcRenderer.invoke('preview:getBatchProgress'),
+  getPreviewCacheStats: (): Promise<{ count: number; totalBytes: number }> =>
+    ipcRenderer.invoke('preview:getCacheStats'),
+  clearPreviewCache: (): Promise<{ deleted: number; freedBytes: number }> =>
+    ipcRenderer.invoke('preview:clearCache'),
+  onPreviewBatchProgress: (callback: (progress: PreviewBatchProgress) => void): (() => void) => {
+    const listener = (_: Electron.IpcRendererEvent, progress: PreviewBatchProgress) => callback(progress)
+    ipcRenderer.on('preview:batchProgress', listener)
+    return () => ipcRenderer.removeListener('preview:batchProgress', listener)
+  },
+
+  // 观看记录
+  listPlayHistory: (limit?: number): Promise<PlayHistoryItem[]> =>
+    ipcRenderer.invoke('history:list', limit),
+  listTopPlayedVideos: (limit?: number): Promise<PlayHistoryItem[]> =>
+    ipcRenderer.invoke('history:topPlayed', limit),
+  deletePlayHistoryItem: (historyId: number): Promise<void> =>
+    ipcRenderer.invoke('history:deleteItem', historyId),
+  clearPlayHistory: (): Promise<void> =>
+    ipcRenderer.invoke('history:clear'),
+
+  // 窗口标题栏主题色同步
+  setTitleBarTheme: (isDark: boolean): Promise<void> =>
+    ipcRenderer.invoke('window:setTitleBarTheme', isDark)
 }
 
 contextBridge.exposeInMainWorld('api', api)

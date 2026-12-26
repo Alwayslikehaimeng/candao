@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import { Spin, Empty } from 'antd'
-import { ArrowLeftOutlined } from '@ant-design/icons'
+import { Spin } from 'antd'
+import { ArrowLeftOutlined, VideoCameraOutlined } from '@ant-design/icons'
 import VideoGrid from '../components/VideoGrid'
 import type { Video, VideoCategory } from '../../shared/types'
 
@@ -74,7 +74,7 @@ export default function TagDetailPage({ tag, onBack, onViewDetail }: Props) {
           ) : (
             !loading && (
               <div className="empty-state">
-                <div className="empty-state-icon">🎬</div>
+                <div className="empty-state-icon"><VideoCameraOutlined /></div>
                 <div className="empty-state-title">该标签下暂无视频</div>
               </div>
             )

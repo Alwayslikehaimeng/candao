@@ -1,54 +1,85 @@
 import { useState, useEffect } from 'react'
 import { message } from 'antd'
+import {
+  AppstoreOutlined,
+  PlaySquareOutlined,
+  VideoCameraOutlined,
+  FolderOutlined,
+  TagOutlined,
+  HistoryOutlined,
+  ThunderboltOutlined,
+  SwapOutlined,
+  SettingOutlined
+} from '@ant-design/icons'
 import { useVideoStore } from './stores/videoStore'
 import { useThemeStore } from './stores/themeStore'
 import { useBgStore } from './stores/bgStore'
 import { useImmersiveStore } from './stores/immersiveStore'
+import { useWorkflowStore } from './stores/workflowStore'
 import { useImmersive } from './hooks/useImmersive'
 import BackgroundLayer from './components/BackgroundLayer'
 import HomePage from './pages/HomePage'
 import DetailPage from './pages/DetailPage'
 import TagWallPage from './pages/TagWallPage'
 import TagDetailPage from './pages/TagDetailPage'
+import WorkflowPage from './pages/WorkflowPage'
+import HistoryPage from './pages/HistoryPage'
 import AddVideoModal from './components/AddVideoModal'
 import SettingsModal from './components/SettingsModal'
 import type { Video } from '../shared/types'
 
 export default function App() {
-  const [currentPage, setCurrentPage] = useState<'home' | 'detail' | 'tagwall' | 'tagdetail'>('home')
+  const [currentPage, setCurrentPage] = useState<'home' | 'detail' | 'tagwall' | 'tagdetail' | 'workflow' | 'history'>('home')
+  const [detailReturnPage, setDetailReturnPage] = useState<'home' | 'tagdetail' | 'workflow' | 'history'>('home')
   const [selectedVideoId, setSelectedVideoId] = useState<number | null>(null)
   const [selectedTag, setSelectedTag] = useState<string | null>(null)
   const { filters, setFilters, refreshVideos } = useVideoStore()
-  const { initTheme } = useThemeStore()
+  const { initTheme, effectiveTheme } = useThemeStore()
   const { init: initBg, mode: bgMode } = useBgStore()
   const { init: initImmersive, level, sidebarHover } = useImmersiveStore()
+  const { init: initWorkflow, tasks: workflowTasks } = useWorkflowStore()
 
   useImmersive()
 
+  const activeWorkflowCount = workflowTasks.filter(
+    (t) => t.overall_status === 'running' || t.overall_status === 'queued' || t.overall_status === 'paused'
+  ).length
+
   const [showAdd, setShowAdd] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
+  const [randomPlaying, setRandomPlaying] = useState(false)
   const [categoryCounts, setCategoryCounts] = useState<Record<string, number>>({ all: 0, av: 0, fc2: 0, other: 0 })
 
   useEffect(() => {
     initTheme()
     initBg()
     initImmersive()
+    initWorkflow()
     loadCategoryCounts()
+    const unsubVideo = window.api.onWorkflowVideoUpdated(() => {
+      refreshVideos()
+    })
+    return () => unsubVideo()
   }, [])
 
   const loadCategoryCounts = async () => {
-    const counts = await window.api.getCategoryCounts()
-    setCategoryCounts(counts)
+    try {
+      const counts = await window.api.getCategoryCounts()
+      setCategoryCounts(counts)
+    } catch (e) {
+      console.error('[App] 加载分类统计失败:', e)
+    }
   }
 
   const handleViewDetail = (video: Video) => {
+    setDetailReturnPage(currentPage === 'tagdetail' ? 'tagdetail' : 'home')
     setSelectedVideoId(video.id)
     setCurrentPage('detail')
   }
 
-  const handleBackToHome = () => {
+  const handleBackFromDetail = () => {
     setSelectedVideoId(null)
-    setCurrentPage('home')
+    setCurrentPage(detailReturnPage)
     refreshVideos()
     loadCategoryCounts()
   }
@@ -64,23 +95,36 @@ export default function App() {
   }
 
   const handleRandomPlay = async () => {
-    // 传入当前筛选条件：随机播放池与筛选结果绑定，筛选变化时自动重建
-    const video = await window.api.randomPlay(filters)
-    if (!video) {
-      message.info('媒体库为空')
-      return
+    if (randomPlaying) return
+    setRandomPlaying(true)
+    try {
+      // 传入当前筛选条件：随机播放池与筛选结果绑定，筛选变化时自动重建
+      const video = await window.api.randomPlay(filters)
+      if (!video) {
+        message.info('媒体库为空')
+        return
+      }
+      handleViewDetail(video)
+    } catch (e: any) {
+      message.error('随机播放失败: ' + (e?.message || e))
+    } finally {
+      setRandomPlaying(false)
     }
-    handleViewDetail(video)
   }
 
   const isWallpaper = bgMode !== 'none'
   const sidebarCollapsed = level >= 1 && !sidebarHover
 
+  useEffect(() => {
+    const isDarkTitleBar = isWallpaper || effectiveTheme === 'dark'
+    window.api.setTitleBarTheme(isDarkTitleBar).catch(() => {})
+  }, [isWallpaper, effectiveTheme])
+
   const categories = [
-    { key: undefined, label: '全部视频', icon: '📹', count: categoryCounts.all ?? 0 },
-    { key: 'av' as const, label: 'AV', icon: '🎬', count: categoryCounts.av ?? 0 },
-    { key: 'fc2' as const, label: 'FC2', icon: '📀', count: categoryCounts.fc2 ?? 0 },
-    { key: 'other' as const, label: '其他', icon: '📂', count: categoryCounts.other ?? 0 },
+    { key: undefined, label: '全部视频', icon: <AppstoreOutlined />, count: categoryCounts.all ?? 0 },
+    { key: 'av' as const, label: 'AV', icon: <PlaySquareOutlined />, count: categoryCounts.av ?? 0 },
+    { key: 'fc2' as const, label: 'FC2', icon: <VideoCameraOutlined />, count: categoryCounts.fc2 ?? 0 },
+    { key: 'other' as const, label: '其他', icon: <FolderOutlined />, count: categoryCounts.other ?? 0 },
   ]
 
   return (
@@ -131,20 +175,41 @@ export default function App() {
                 onClick={() => setCurrentPage('tagwall')}
                 title={sidebarCollapsed ? '标签' : undefined}
               >
-                <span className="sidebar-item-icon">🏷️</span>
+                <span className="sidebar-item-icon"><TagOutlined /></span>
                 {!sidebarCollapsed && <span className="sidebar-item-label">标签</span>}
+              </div>
+              <div
+                className={`sidebar-item ${currentPage === 'history' ? 'active' : ''}`}
+                onClick={() => setCurrentPage('history')}
+                title={sidebarCollapsed ? '观看记录' : undefined}
+              >
+                <span className="sidebar-item-icon"><HistoryOutlined /></span>
+                {!sidebarCollapsed && <span className="sidebar-item-label">观看记录</span>}
               </div>
             </div>
 
             <div className="sidebar-divider" />
 
             <div className="sidebar-section">
+              <div
+                className={`sidebar-item ${currentPage === 'workflow' ? 'active' : ''}`}
+                onClick={() => setCurrentPage('workflow')}
+                title={sidebarCollapsed ? '加工队列' : undefined}
+              >
+                <span className="sidebar-item-icon"><ThunderboltOutlined /></span>
+                {!sidebarCollapsed && <span className="sidebar-item-label">加工队列</span>}
+                {!sidebarCollapsed && activeWorkflowCount > 0 && (
+                  <span className="sidebar-item-count" style={{ color: 'var(--candao-pink)', fontWeight: 700 }}>
+                    {activeWorkflowCount}
+                  </span>
+                )}
+              </div>
               <div className="sidebar-item" onClick={handleRandomPlay} title={sidebarCollapsed ? '随机播放' : undefined}>
-                <span className="sidebar-item-icon">🎲</span>
+                <span className="sidebar-item-icon"><SwapOutlined /></span>
                 {!sidebarCollapsed && <span className="sidebar-item-label">随机播放</span>}
               </div>
               <div className="sidebar-item" onClick={() => setShowSettings(true)} title={sidebarCollapsed ? '设置' : undefined}>
-                <span className="sidebar-item-icon">⚙️</span>
+                <span className="sidebar-item-icon"><SettingOutlined /></span>
                 {!sidebarCollapsed && <span className="sidebar-item-label">设置</span>}
               </div>
             </div>
@@ -158,6 +223,7 @@ export default function App() {
               { label: 'XSList', url: 'https://xslist.org/zh', icon: new URL('./assets/favicons/xslist.ico', import.meta.url).href },
               { label: '98堂', url: 'https://dmn12.vip/', icon: new URL('./assets/favicons/dmn12.ico', import.meta.url).href },
               { label: '老王', url: 'https://laowangzo.top/', icon: new URL('./assets/favicons/laowang.ico', import.meta.url).href },
+              { label: 'Javranking', url: 'https://www.javranking.cc/zh-hans/', icon: new URL('./assets/favicons/javranking.ico', import.meta.url).href },
             ].map((link) => (
               <div
                 key={link.label}
@@ -183,13 +249,31 @@ export default function App() {
 
         {/* 主内容区 */}
         <main className={`main-content ${level >= 2 ? 'immersive-l2' : ''} ${level >= 3 ? 'immersive-l3' : ''}`}>
-          {currentPage === 'home' && <HomePage onViewDetail={handleViewDetail} />}
+          {currentPage === 'home' && <HomePage onViewDetail={handleViewDetail} onCountsChange={loadCategoryCounts} />}
           {currentPage === 'detail' && selectedVideoId && (
-            <DetailPage videoId={selectedVideoId} onBack={handleBackToHome} />
+            <DetailPage videoId={selectedVideoId} onBack={handleBackFromDetail} />
           )}
           {currentPage === 'tagwall' && <TagWallPage onSelectTag={handleSelectTag} />}
           {currentPage === 'tagdetail' && selectedTag && (
             <TagDetailPage tag={selectedTag} onBack={handleBackToTagWall} onViewDetail={handleViewDetail} />
+          )}
+          {currentPage === 'history' && (
+            <HistoryPage
+              onOpenVideo={(vid) => {
+                setDetailReturnPage('history')
+                setSelectedVideoId(vid)
+                setCurrentPage('detail')
+              }}
+            />
+          )}
+          {currentPage === 'workflow' && (
+            <WorkflowPage
+              onOpenVideo={(vid) => {
+                setDetailReturnPage('workflow')
+                setSelectedVideoId(vid)
+                setCurrentPage('detail')
+              }}
+            />
           )}
         </main>
 

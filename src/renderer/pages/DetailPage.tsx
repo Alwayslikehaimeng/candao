@@ -1,7 +1,24 @@
 import { useEffect, useState, useRef } from 'react'
 import { message, Rate, Input } from 'antd'
-import { ArrowLeftOutlined, PlayCircleOutlined, SyncOutlined, DeleteOutlined, GlobalOutlined, LinkOutlined, SearchOutlined } from '@ant-design/icons'
+import {
+  ArrowLeftOutlined,
+  PlayCircleOutlined,
+  SyncOutlined,
+  DeleteOutlined,
+  GlobalOutlined,
+  LinkOutlined,
+  SearchOutlined,
+  ThunderboltOutlined,
+  VideoCameraOutlined,
+  EditOutlined,
+  WarningOutlined,
+  PauseCircleOutlined,
+  ClockCircleOutlined,
+  LoadingOutlined,
+  SaveOutlined
+} from '@ant-design/icons'
 import StarRating from '../components/StarRating'
+import { useWorkflowStore, selectActiveTaskForVideo } from '../stores/workflowStore'
 import type { Video } from '../../shared/types'
 
 interface Props {
@@ -39,14 +56,70 @@ export default function DetailPage({ videoId, onBack }: Props) {
   const [customUrl, setCustomUrl] = useState('')
   const thumbBarRef = useRef<HTMLDivElement>(null)
   const [uploading, setUploading] = useState(false)
+  const [hasLocalSubtitle, setHasLocalSubtitle] = useState(false)
+  const activeTask = useWorkflowStore((s) => selectActiveTaskForVideo(s.tasks, videoId))
+  const enqueueWorkflow = useWorkflowStore((s) => s.enqueue)
+
+  const loadSeqRef = useRef(0)
+
+  const refreshLocalSubtitle = async (fp?: string, seq?: number) => {
+    const target = fp || video?.file_path
+    if (!target) {
+      if (seq === undefined || seq === loadSeqRef.current) setHasLocalSubtitle(false)
+      return
+    }
+    try {
+      const st = await window.api.checkSubtitle(target)
+      if (seq === undefined || seq === loadSeqRef.current) {
+        setHasLocalSubtitle(st.exists)
+      }
+    } catch {
+      if (seq === undefined || seq === loadSeqRef.current) {
+        setHasLocalSubtitle(false)
+      }
+    }
+  }
+
+  const handleEnqueue = async (forceYiMu = false) => {
+    try {
+      const res = await enqueueWorkflow([videoId], forceYiMu ? { forceYiMu: true } : undefined)
+      if (forceYiMu) {
+        message.success('已跳过迅雷预检，加入喰译强制重制队列')
+      } else if (res.skippedExistingCount > 0 && res.enqueuedCount === 0) {
+        message.info('当前视频已存在本地字幕，如需重制请点击「强制喰译重制」')
+        await refreshLocalSubtitle()
+      } else {
+        message.success('已加入后台字幕队列（优先迅雷严苛预检）')
+      }
+    } catch (e: any) {
+      message.error('入队失败: ' + (e?.message || e))
+    }
+  }
 
   useEffect(() => { loadVideo() }, [videoId])
 
+  useEffect(() => {
+    const unsub = window.api.onWorkflowVideoUpdated((updatedId) => {
+      if (updatedId === videoId) {
+        refreshLocalSubtitle()
+      }
+    })
+    return () => unsub()
+  }, [videoId, video?.file_path])
+
   const loadVideo = async () => {
+    const seq = ++loadSeqRef.current
     setLoading(true)
+    setHasLocalSubtitle(false)
     try {
       const v = await window.api.getVideo(videoId)
+      if (seq !== loadSeqRef.current) return
+      if (!v) {
+        setVideo(null)
+        return
+      }
       setVideo(v)
+      refreshLocalSubtitle(v.file_path, seq)
       setCode(v.code || '')
       setCategory(v.category || '')
       setTitle(v.title || '')
@@ -73,9 +146,17 @@ export default function DetailPage({ videoId, onBack }: Props) {
         setPreviewImg(`file://${v.cover_path}`)
       } else if (v.sample_images && v.sample_images.length > 0) {
         setPreviewImg(`file://${v.sample_images[0].local_path}`)
+      } else {
+        setPreviewImg(null)
+      }
+    } catch (e: any) {
+      if (seq === loadSeqRef.current) {
+        message.error('加载视频详情失败: ' + (e?.message || e))
       }
     } finally {
-      setLoading(false)
+      if (seq === loadSeqRef.current) {
+        setLoading(false)
+      }
     }
   }
 
@@ -154,7 +235,7 @@ export default function DetailPage({ videoId, onBack }: Props) {
   }
 
   const handleFetchFromUrl = async () => {
-    if (!video || !customUrl.trim()) return
+    if (!video || !customUrl.trim() || fetching) return
     setFetching(true)
     try {
       const result = await window.api.fetchFromUrl(customUrl.trim())
@@ -261,8 +342,24 @@ export default function DetailPage({ videoId, onBack }: Props) {
         </span>
         <span className="detail-topbar-code">{video.code}</span>
         <div className="detail-topbar-spacer" />
-        <button className="detail-action-btn primary" onClick={() => window.api.play(video.file_path)}>
+        <button
+          className="detail-action-btn primary"
+          onClick={() => {
+            window.api.play(video.file_path)
+            const now = new Date()
+            const pad = (n: number) => String(n).padStart(2, '0')
+            const localNow = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`
+            setVideo((prev) => prev ? { ...prev, play_count: (prev.play_count || 0) + 1, last_played_at: localNow } : prev)
+          }}
+        >
           <PlayCircleOutlined /> 播放
+        </button>
+        <button
+          className="detail-action-btn"
+          onClick={() => handleEnqueue(hasLocalSubtitle)}
+          title={hasLocalSubtitle ? '跳过迅雷现成字幕，强制用本地喰译重新生成并覆盖' : '优先迅雷严苛预检，未达标自动转入喰译生成'}
+        >
+          <ThunderboltOutlined /> {hasLocalSubtitle ? '已有字幕 · 强制喰译重制' : '生成中文字幕'}
         </button>
         <button className="detail-action-btn" onClick={handleFetch} disabled={fetching}>
           <SyncOutlined spin={fetching} /> {fetching ? '抓取中...' : '抓取'}
@@ -273,7 +370,7 @@ export default function DetailPage({ videoId, onBack }: Props) {
           </button>
         )}
         <button className="detail-action-btn" onClick={() => setEditing(!editing)}>
-          {editing ? '取消' : '✏️ 编辑'}
+          {editing ? '取消' : <><EditOutlined /> 编辑</>}
         </button>
         <button className="detail-action-btn danger" onClick={handleDelete}>
           <DeleteOutlined />
@@ -281,6 +378,42 @@ export default function DetailPage({ videoId, onBack }: Props) {
       </div>
 
       {/* 抓取失败时的备选方案 */}
+      {activeTask && (
+        <div
+          style={{
+            margin: '0 24px 12px',
+            padding: '10px 16px',
+            borderRadius: 10,
+            background: activeTask.overall_status === 'failed' ? 'rgba(255,77,79,0.1)' : 'rgba(255,143,177,0.1)',
+            border: `1px solid ${activeTask.overall_status === 'failed' ? 'rgba(255,77,79,0.3)' : 'rgba(255,143,177,0.3)'}`,
+            fontSize: 13
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: activeTask.overall_status === 'running' ? 6 : 0 }}>
+            <span>
+              {activeTask.overall_status === 'running'
+                ? <><ThunderboltOutlined /> 正在生成字幕：{activeTask.status_message || '处理中...'}</>
+                : activeTask.online_status === 'running'
+                  ? <><ThunderboltOutlined /> 正在迅雷字幕库严苛检索与 5 层质检...</>
+                  : activeTask.overall_status === 'failed'
+                    ? <><WarningOutlined /> 字幕生成失败：{activeTask.error_message || activeTask.status_message}</>
+                    : activeTask.overall_status === 'paused'
+                      ? <><PauseCircleOutlined /> 字幕队列已暂停（等待恢复）</>
+                      : <><ClockCircleOutlined /> 已在后台字幕队列中等待执行</>}
+            </span>
+            {activeTask.overall_status === 'running' && (
+              <strong style={{ color: 'var(--candao-pink)' }}>
+                {activeTask.progress}%
+              </strong>
+            )}
+          </div>
+          {activeTask.overall_status === 'running' && (
+            <div style={{ height: 6, borderRadius: 4, background: 'rgba(255,255,255,0.1)', overflow: 'hidden' }}>
+              <div style={{ width: `${activeTask.progress}%`, height: '100%', background: 'var(--candao-pink)', transition: 'width 0.3s' }} />
+            </div>
+          )}
+        </div>
+      )}
       {showFallback && (
         <div style={{
           display: 'flex', gap: 12, alignItems: 'center', padding: '12px 24px',
@@ -319,7 +452,7 @@ export default function DetailPage({ videoId, onBack }: Props) {
             {previewImg ? (
               <img src={previewImg} alt={video.title || video.code} />
             ) : (
-              <div className="detail-cover-empty">🎬</div>
+              <div className="detail-cover-empty"><VideoCameraOutlined style={{ fontSize: 48, opacity: 0.25 }} /></div>
             )}
           </div>
           <div
@@ -348,7 +481,7 @@ export default function DetailPage({ videoId, onBack }: Props) {
                 onClick={handleUploadImage}
                 title="上传预览图"
               >
-                {uploading ? '⏳' : '＋'}
+                {uploading ? <LoadingOutlined /> : '＋'}
               </div>
             )}
           </div>
@@ -365,6 +498,8 @@ export default function DetailPage({ videoId, onBack }: Props) {
                 { label: '时长', value: duration ? `${Math.floor(parseInt(duration) / 3600).toString().padStart(2, '0')}:${Math.floor((parseInt(duration) % 3600) / 60).toString().padStart(2, '0')}:${(parseInt(duration) % 60).toString().padStart(2, '0')}` : '—' },
                 { label: '分辨率', value: video.resolution || '—' },
                 { label: '帧率', value: video.frame_rate ? `${video.frame_rate} fps` : '—' },
+                { label: '播放次数', value: video.play_count ? `${video.play_count} 次` : '未看过' },
+                { label: '上次观看', value: video.last_played_at ? video.last_played_at.slice(0, 16) : '—' },
                 { label: '修改日期', value: video.updated_at?.split('T')[0] || video.updated_at?.split(' ')[0] || '—' },
               ].map((item, i) => (
                 <div key={i} className="detail-file-info-row">
@@ -405,6 +540,33 @@ export default function DetailPage({ videoId, onBack }: Props) {
               )}
             </div>
 
+            {!editing && (
+              <div className="detail-meta-item">
+                <span className="detail-meta-label">观看记录</span>
+                <span style={{ fontSize: 13 }}>
+                  {video.play_count
+                    ? `已看 ${video.play_count} 次${video.last_played_at ? ` · ${video.last_played_at.slice(0, 16)}` : ''}`
+                    : '未看过'}
+                </span>
+              </div>
+            )}
+
+            <div className="detail-meta-item">
+              <span className="detail-meta-label">演员</span>
+              {editing ? (
+                <input className="detail-meta-input" value={actors} onChange={(e) => setActors(e.target.value)} placeholder="逗号分隔" />
+              ) : (
+                <span style={{ fontSize: 14 }}>{actors || '-'}</span>
+              )}
+            </div>
+            <div className="detail-meta-item">
+              <span className="detail-meta-label">产品编号</span>
+              {editing ? (
+                <input className="detail-meta-input" value={productCode} onChange={(e) => setProductCode(e.target.value)} />
+              ) : (
+                <span style={{ fontSize: 14 }}>{productCode || '-'}</span>
+              )}
+            </div>
 
             <div className="detail-meta-item">
               <span className="detail-meta-label">发行日期</span>
@@ -429,12 +591,13 @@ export default function DetailPage({ videoId, onBack }: Props) {
                 <span style={{ fontSize: 14 }}>{duration ? `${Math.floor(parseInt(duration) / 3600)}h${Math.floor((parseInt(duration) % 3600) / 60)}m` : '-'}</span>
               )}
             </div>
+
             <div className="detail-meta-item">
-              <span className="detail-meta-label">制造商</span>
+              <span className="detail-meta-label">系列</span>
               {editing ? (
-                <input className="detail-meta-input" value={maker} onChange={(e) => setMaker(e.target.value)} />
+                <input className="detail-meta-input" value={series} onChange={(e) => setSeries(e.target.value)} />
               ) : (
-                <span style={{ fontSize: 14 }}>{maker || '-'}</span>
+                <span style={{ fontSize: 14 }}>{series || '-'}</span>
               )}
             </div>
             <div className="detail-meta-item">
@@ -445,12 +608,13 @@ export default function DetailPage({ videoId, onBack }: Props) {
                 <span style={{ fontSize: 14 }}>{director || '-'}</span>
               )}
             </div>
+
             <div className="detail-meta-item">
-              <span className="detail-meta-label">系列</span>
+              <span className="detail-meta-label">制造商</span>
               {editing ? (
-                <input className="detail-meta-input" value={series} onChange={(e) => setSeries(e.target.value)} />
+                <input className="detail-meta-input" value={maker} onChange={(e) => setMaker(e.target.value)} />
               ) : (
-                <span style={{ fontSize: 14 }}>{series || '-'}</span>
+                <span style={{ fontSize: 14 }}>{maker || '-'}</span>
               )}
             </div>
             <div className="detail-meta-item">
@@ -461,30 +625,14 @@ export default function DetailPage({ videoId, onBack }: Props) {
                 <span style={{ fontSize: 14 }}>{label || '-'}</span>
               )}
             </div>
-            <div className="detail-meta-item">
-              <span className="detail-meta-label">类型</span>
-              {editing ? (
-                <input className="detail-meta-input" value={videoType} onChange={(e) => setVideoType(e.target.value)} />
-              ) : (
-                <span style={{ fontSize: 14 }}>{videoType || '-'}</span>
-              )}
-            </div>
-            <div className="detail-meta-item">
-              <span className="detail-meta-label">产品编号</span>
-              {editing ? (
-                <input className="detail-meta-input" value={productCode} onChange={(e) => setProductCode(e.target.value)} />
-              ) : (
-                <span style={{ fontSize: 14 }}>{productCode || '-'}</span>
-              )}
-            </div>
           </div>
 
           <div className="detail-section">
-            <div className="detail-section-label">演员</div>
+            <div className="detail-section-label">类型</div>
             {editing ? (
-              <input className="detail-section-input" value={actors} onChange={(e) => setActors(e.target.value)} placeholder="逗号分隔" />
+              <input className="detail-section-input" value={videoType} onChange={(e) => setVideoType(e.target.value)} placeholder="逗号分隔" />
             ) : (
-              <span style={{ fontSize: 14 }}>{actors || '-'}</span>
+              <span style={{ fontSize: 14 }}>{videoType || '-'}</span>
             )}
           </div>
 
@@ -512,7 +660,7 @@ export default function DetailPage({ videoId, onBack }: Props) {
       {editing && (
         <div className="detail-save-bar">
           <button className="detail-save-btn" onClick={handleSave} disabled={saving}>
-            {saving ? '保存中...' : '💾 保存修改'}
+            {saving ? '保存中...' : <><SaveOutlined /> 保存修改</>}
           </button>
         </div>
       )}

@@ -1,20 +1,150 @@
-import { app, shell, BrowserWindow, ipcMain } from 'electron'
+import { app, shell, screen, BrowserWindow, Tray, Menu, nativeImage } from 'electron'
 import { join } from 'path'
+import { existsSync } from 'fs'
 import { registerIpcHandlers } from './ipc/handlers'
-import { initDatabase } from './database/schema'
+import { initDatabase, getSetting, setSetting } from './database/schema'
+import { workflowManager } from './workflow/workflow-manager'
+import { getWorkflowGeneralConfig } from './workflow/workflow-config'
+import { initBossKey, disposeBossKey, notifyMainWindowShown } from './utils/boss-key'
+import {
+  initMpvPace,
+  disposeMpvPace,
+  getMpvPaceStatus,
+  toggleIntervalModeFromTray
+} from './utils/mpv-pace'
+import { shutdownManagedOllama } from './utils/ollama-manager'
+
+let mainWindow: BrowserWindow | null = null
+let tray: Tray | null = null
+let isQuitting = false
+let trayTipShown = false
+
+const gotTheLock = app.requestSingleInstanceLock()
+if (!gotTheLock) {
+  app.quit()
+} else {
+  app.on('second-instance', () => {
+    showMainWindow()
+  })
+}
+
+function resolveTrayIconPath(): string {
+  const candidates = [
+    join(__dirname, '../../build/icon.ico'),
+    join(process.resourcesPath || '', 'build/icon.ico'),
+    join(process.resourcesPath || '', 'icon.ico')
+  ]
+  for (const p of candidates) {
+    if (p && existsSync(p)) return p
+  }
+  return candidates[0]
+}
+
+function showMainWindow(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow()
+    return
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore()
+  mainWindow.show()
+  mainWindow.focus()
+  mainWindow.webContents.invalidate()
+  notifyMainWindowShown()
+}
+
+function updateTrayMenu(): void {
+  if (!tray) return
+  const paused = workflowManager.isPaused()
+  const paceStatus = getMpvPaceStatus()
+  const menu = Menu.buildFromTemplate([
+    { label: '打开喰导主界面', click: () => showMainWindow() },
+    { type: 'separator' },
+    {
+      label: paceStatus.config.intervalEnabled ? 'MPV 间歇节拍：已开启（点击关闭）' : 'MPV 间歇节拍：已关闭（点击开启）',
+      click: () => {
+        toggleIntervalModeFromTray()
+        updateTrayMenu()
+      }
+    },
+    {
+      label: paused ? '恢复加工队列' : '暂停加工队列（释放显卡）',
+      click: () => {
+        if (workflowManager.isPaused()) workflowManager.resumeQueue()
+        else workflowManager.pauseQueue()
+        updateTrayMenu()
+      }
+    },
+    { type: 'separator' },
+    {
+      label: '彻底退出（保存断点并停止后台任务）',
+      click: () => {
+        isQuitting = true
+        workflowManager.shutdown()
+        app.quit()
+      }
+    }
+  ])
+  tray.setContextMenu(menu)
+}
+
+function createTray(): void {
+  if (tray) return
+  const iconPath = resolveTrayIconPath()
+  const icon = existsSync(iconPath) ? nativeImage.createFromPath(iconPath) : nativeImage.createEmpty()
+  tray = new Tray(icon)
+  tray.setToolTip('喰导 CanDao')
+  tray.on('double-click', () => showMainWindow())
+  tray.on('right-click', () => {
+    updateTrayMenu()
+    tray?.popUpContextMenu()
+  })
+  updateTrayMenu()
+}
+
+const MIN_WIN_WIDTH = 900
+const MIN_WIN_HEIGHT = 560
+const WINDOW_SIZE_SETTING_KEY = 'window_size'
+
+function resolveInitialWindowSize(): { width: number; height: number } {
+  const workArea = screen.getPrimaryDisplay().workAreaSize
+  const maxW = Math.max(MIN_WIN_WIDTH, workArea.width - 60)
+  const maxH = Math.max(MIN_WIN_HEIGHT, workArea.height - 60)
+  const defaultW = Math.max(MIN_WIN_WIDTH, Math.min(1100, Math.round(workArea.width * 0.65)))
+  const defaultH = Math.max(MIN_WIN_HEIGHT, Math.min(680, Math.round(workArea.height * 0.72)))
+
+  const raw = getSetting(WINDOW_SIZE_SETTING_KEY)
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw)
+      if (Number.isFinite(parsed?.width) && Number.isFinite(parsed?.height)) {
+        return {
+          width: Math.max(MIN_WIN_WIDTH, Math.min(maxW, Math.round(parsed.width))),
+          height: Math.max(MIN_WIN_HEIGHT, Math.min(maxH, Math.round(parsed.height)))
+        }
+      }
+    } catch {}
+  }
+  return { width: defaultW, height: defaultH }
+}
 
 function createWindow(): void {
-  const mainWindow = new BrowserWindow({
-    width: 1400,
-    height: 900,
-    minWidth: 1200,
-    minHeight: 800,
+  const iconPath = resolveTrayIconPath()
+  const initialSize = resolveInitialWindowSize()
+  mainWindow = new BrowserWindow({
+    width: initialSize.width,
+    height: initialSize.height,
+    minWidth: MIN_WIN_WIDTH,
+    minHeight: MIN_WIN_HEIGHT,
+    center: true,
     show: false,
     autoHideMenuBar: true,
     backgroundColor: '#1A1A2E',
-    icon: join(__dirname, '../../build/icon.ico'),
-    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
-    frame: true,
+    icon: iconPath,
+    titleBarStyle: 'hidden',
+    titleBarOverlay:
+      process.platform === 'win32'
+        ? { color: '#00000000', symbolColor: '#f3f4f6', height: 36 }
+        : undefined,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       sandbox: false,
@@ -25,18 +155,63 @@ function createWindow(): void {
   mainWindow.removeMenu()
   mainWindow.setMenuBarVisibility(false)
 
-  mainWindow.on('ready-to-show', () => {
+  let initialShown = false
+  const ensureInitialShow = () => {
+    if (initialShown || !mainWindow || mainWindow.isDestroyed()) return
+    initialShown = true
+    if (mainWindow.isMinimized()) mainWindow.restore()
     mainWindow.show()
+    mainWindow.focus()
+    mainWindow.webContents.invalidate()
+  }
+
+  mainWindow.once('ready-to-show', ensureInitialShow)
+  mainWindow.webContents.once('did-finish-load', ensureInitialShow)
+  setTimeout(ensureInitialShow, 1500)
+
+  mainWindow.on('show', () => {
+    notifyMainWindowShown()
+  })
+
+  let resizeSaveTimer: NodeJS.Timeout | null = null
+  mainWindow.on('resize', () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return
+    if (mainWindow.isMaximized() || mainWindow.isMinimized() || mainWindow.isFullScreen()) return
+    if (resizeSaveTimer) clearTimeout(resizeSaveTimer)
+    resizeSaveTimer = setTimeout(() => {
+      if (!mainWindow || mainWindow.isDestroyed()) return
+      if (mainWindow.isMaximized() || mainWindow.isMinimized() || mainWindow.isFullScreen()) return
+      const [width, height] = mainWindow.getSize()
+      setSetting(WINDOW_SIZE_SETTING_KEY, JSON.stringify({ width, height }))
+    }, 300)
+  })
+
+  mainWindow.on('close', (e) => {
+    if (isQuitting) return
+    const cfg = getWorkflowGeneralConfig()
+    if (cfg.close_to_tray_when_busy && workflowManager.hasActiveTasks()) {
+      e.preventDefault()
+      mainWindow?.hide()
+      createTray()
+      updateTrayMenu()
+      if (!trayTipShown && process.platform === 'win32') {
+        trayTipShown = true
+        tray?.displayBalloon({
+          title: '喰导正在后台生成字幕',
+          content: '喰译后台字幕任务仍在运行，已最小化到右下角系统托盘。右键托盘可暂停释放显卡或彻底退出。'
+        })
+      }
+    }
   })
 
   mainWindow.webContents.setWindowOpenHandler((details) => {
-    shell.openExternal(details.url)
+    if (/^https?:\/\//i.test(details.url)) {
+      shell.openExternal(details.url)
+    }
     return { action: 'deny' }
   })
 
-  // 检查是否在开发模式
   const isDev = !app.isPackaged
-
   if (isDev && process.env['ELECTRON_RENDERER_URL']) {
     mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL'])
   } else {
@@ -45,19 +220,41 @@ function createWindow(): void {
 }
 
 app.whenReady().then(async () => {
-  // 设置应用用户模型 ID（Windows 任务栏图标）
+  if (!gotTheLock) return
   if (process.platform === 'win32') {
     app.setAppUserModelId('com.candao')
   }
 
   await initDatabase()
   registerIpcHandlers()
+  workflowManager.init()
 
+  createTray()
   createWindow()
+  initBossKey({
+    getMainWindow: () => mainWindow,
+    showMainWindow,
+    ensureTray: () => {
+      createTray()
+      updateTrayMenu()
+    }
+  })
+  initMpvPace(() => updateTrayMenu())
 
   app.on('activate', function () {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
+})
+
+app.on('will-quit', () => {
+  disposeBossKey()
+  disposeMpvPace()
+  shutdownManagedOllama()
+})
+
+app.on('before-quit', () => {
+  isQuitting = true
+  workflowManager.shutdown()
 })
 
 app.on('window-all-closed', () => {

@@ -1,7 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
 import { Spin, message, Modal } from 'antd'
-import { CheckSquareOutlined, DeleteOutlined, SortAscendingOutlined, SortDescendingOutlined, SyncOutlined } from '@ant-design/icons'
+import {
+  CheckSquareOutlined,
+  DeleteOutlined,
+  SortAscendingOutlined,
+  SortDescendingOutlined,
+  SyncOutlined,
+  ThunderboltOutlined,
+  VideoCameraOutlined
+} from '@ant-design/icons'
 import { useVideoStore } from '../stores/videoStore'
+import { useWorkflowStore } from '../stores/workflowStore'
+import { GRID_COLUMN_OPTIONS, useEffectiveGridColumns, type GridColumnOption } from '../stores/layoutStore'
 import VideoGrid from '../components/VideoGrid'
 import type { Video } from '../../shared/types'
 
@@ -9,14 +19,38 @@ const SCROLL_KEY = 'homeScrollTop'
 
 interface Props {
   onViewDetail: (video: Video) => void
+  onCountsChange?: () => void
 }
 
-export default function HomePage({ onViewDetail }: Props) {
+export default function HomePage({ onViewDetail, onCountsChange }: Props) {
   const { videos, loading, filters, setFilters, refreshVideos } = useVideoStore()
   const [batchMode, setBatchMode] = useState(false)
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set())
   const [reCrawling, setReCrawling] = useState(false)
+  const enqueueWorkflow = useWorkflowStore((s) => s.enqueue)
+  const { isWide, activeColumns, setCurrentColumns } = useEffectiveGridColumns()
   const scrollRef = useRef<HTMLDivElement>(null)
+
+  const handleBatchWorkflow = async () => {
+    if (selectedIds.size === 0) {
+      message.warning('请先选择要生成字幕的视频')
+      return
+    }
+    try {
+      const res = await enqueueWorkflow(Array.from(selectedIds))
+      if (res.enqueuedCount === 0 && res.skippedExistingCount > 0) {
+        message.info(`所选 ${res.skippedExistingCount} 部视频均已存在本地字幕，已自动跳过`)
+      } else if (res.skippedExistingCount > 0) {
+        message.success(`已加入 ${res.enqueuedCount} 部字幕队列（跳过 ${res.skippedExistingCount} 部已有本地字幕）`)
+      } else {
+        message.success(`已将 ${res.enqueuedCount} 部视频加入后台字幕队列`)
+      }
+      setSelectedIds(new Set())
+      setBatchMode(false)
+    } catch (e: any) {
+      message.error('加入队列失败: ' + (e?.message || e))
+    }
+  }
 
   useEffect(() => {
     refreshVideos()
@@ -115,6 +149,7 @@ export default function HomePage({ onViewDetail }: Props) {
         setSelectedIds(new Set())
         setBatchMode(false)
         refreshVideos()
+        onCountsChange?.()
       }
     })
   }
@@ -128,6 +163,19 @@ export default function HomePage({ onViewDetail }: Props) {
           <span className="top-bar-count">{videos.length} 部</span>
         </div>
         <div className="top-bar-spacer" />
+        {/* 列数选择（小窗 / 全屏分别记忆） */}
+        <select
+          className="sort-select"
+          value={activeColumns}
+          onChange={(e) => setCurrentColumns(Number(e.target.value) as GridColumnOption)}
+          title={isWide ? '当前为全屏/最大化模式，修改仅作用于全屏列数' : '当前为窗口模式，修改仅作用于小窗列数'}
+        >
+          {GRID_COLUMN_OPTIONS.map((opt) => (
+            <option key={opt.value} value={opt.value}>
+              {isWide ? '全屏' : '小窗'}: {opt.label}
+            </option>
+          ))}
+        </select>
         {/* 排序控件 */}
         <div className="sort-controls">
           <select
@@ -136,6 +184,7 @@ export default function HomePage({ onViewDetail }: Props) {
             onChange={(e) => setFilters({ sortBy: e.target.value as any })}
           >
             <option value="created_at">添加时间</option>
+            <option value="play_count">播放次数</option>
             <option value="title">名称</option>
             <option value="release_date">上映时间</option>
             <option value="duration">时长</option>
@@ -173,6 +222,9 @@ export default function HomePage({ onViewDetail }: Props) {
           <button className="batch-bar-btn" onClick={handleSelectAll}>
             {selectedIds.size === videos.length ? '取消全选' : '全选'}
           </button>
+          <button className="batch-bar-btn" onClick={handleBatchWorkflow} disabled={selectedIds.size === 0}>
+            <ThunderboltOutlined /> 批量生成字幕（喰译）
+          </button>
           <button className="batch-bar-btn danger" onClick={handleBatchDelete} disabled={selectedIds.size === 0}>
             <DeleteOutlined /> 删除选中
           </button>
@@ -190,7 +242,7 @@ export default function HomePage({ onViewDetail }: Props) {
             <VideoGrid
               videos={videos}
               onViewDetail={handleViewDetail}
-              onRefresh={refreshVideos}
+              onRefresh={() => { refreshVideos(); onCountsChange?.() }}
               selectable={batchMode}
               selectedIds={selectedIds}
               onToggleSelect={handleToggleSelect}
@@ -200,7 +252,7 @@ export default function HomePage({ onViewDetail }: Props) {
           ) : (
             !loading && (
               <div className="empty-state">
-                <div className="empty-state-icon">🎬</div>
+                <div className="empty-state-icon"><VideoCameraOutlined /></div>
                 <div className="empty-state-title">暂无视频</div>
                 <div className="empty-state-desc">点击左侧"添加视频"开始构建你的媒体库</div>
               </div>

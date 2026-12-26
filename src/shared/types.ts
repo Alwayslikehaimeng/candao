@@ -26,6 +26,8 @@ export interface Video {
   video_dmm_id: string | null
   file_size: number | null
   frame_rate: number | null
+  play_count?: number | null
+  last_played_at?: string | null
   created_at: string
   updated_at: string
   actors?: Actor[]
@@ -78,6 +80,17 @@ export interface CrawlResult {
   fanza_url?: string
   javbus_url?: string
   source?: 'FANZA' | 'JavBus' | 'FC2' | 'Caribbeancom' | 'video.dmm'
+  translation_warning?: string
+}
+
+export type AiPromptMode = 'auto' | 'sakura' | 'general'
+
+export interface AiTestResult {
+  success: boolean
+  mode: 'sakura' | 'general'
+  translated?: string
+  latencyMs: number
+  error?: string
 }
 
 // 文件扫描结果
@@ -116,6 +129,216 @@ export interface VideoFilters {
   maxRating?: number
   startDate?: string
   endDate?: string
-  sortBy?: 'created_at' | 'release_date' | 'rating' | 'title' | 'duration' | 'series'
+  sortBy?: 'created_at' | 'release_date' | 'rating' | 'title' | 'duration' | 'series' | 'play_count' | 'last_played_at'
   sortOrder?: 'asc' | 'desc'
+}
+
+// ==================== 喰译字幕后台队列类型 ====================
+
+export type WorkflowOverallStatus = 'queued' | 'running' | 'paused' | 'done' | 'failed' | 'cancelled'
+export type WorkflowStepStatus = 'pending' | 'running' | 'done' | 'failed'
+export type WorkflowOnlineStatus = 'pending' | 'running' | 'hit' | 'missed' | 'skipped'
+export type WorkflowSubtitleSource = 'xunlei' | 'yimu' | null
+export type WorkflowStage =
+  | 'searching'
+  | 'transcribing'
+  | 'merging'
+  | 'analyzing'
+  | 'translating'
+  | 'checking'
+  | 'fixing'
+  | null
+
+export interface WorkflowTask {
+  id: number
+  video_id: number
+  video_code: string
+  video_title: string
+  file_path: string
+  cover_path: string | null
+  subtitle_status: WorkflowStepStatus
+  online_status: WorkflowOnlineStatus
+  subtitle_source: WorkflowSubtitleSource
+  overall_status: WorkflowOverallStatus
+  current_stage: WorkflowStage
+  progress: number
+  status_message: string | null
+  error_message: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface WorkflowSnapshot {
+  paused: boolean
+  activeTaskId: number | null
+  tasks: WorkflowTask[]
+  logs: string[]
+}
+
+export interface EnqueueOptions {
+  forceYiMu?: boolean
+}
+
+export interface EnqueueWorkflowResult {
+  snapshot: WorkflowSnapshot
+  enqueuedCount: number
+  skippedExistingCount: number
+}
+
+export interface LocalSubtitleStatus {
+  exists: boolean
+  path: string
+  size: number
+}
+
+export interface WorkflowGeneralConfig {
+  yimu_dir: string
+  yimu_python_path: string
+  default_check_subtitle: boolean
+  close_to_tray_when_busy: boolean
+  enable_xunlei_precheck: boolean
+}
+
+export type WhisperJavPreset = 'ensemble_max' | 'anime_single' | 'fidelity_single'
+
+export interface YiMuConfig {
+  analysis_api_key: string
+  analysis_base_url: string
+  analysis_model: string
+  analysis_extra_headers: string
+  analysis_extra_body: string
+  translation_api_key: string
+  translation_base_url: string
+  translation_model: string
+  translation_extra_headers: string
+  translation_extra_body: string
+  source_language: string
+  target_language: string
+  batch_size: number
+  parallel_batches: number
+  context_window: number
+  enable_content_analysis: boolean
+  sakura_mode: 'auto' | 'on' | 'off'
+  ollama_auto_manage: boolean
+  ollama_idle_timeout: number
+  ollama_exe: string
+  whisper_model: string
+  whisper_device: string
+  whisper_engine: 'whisperjav' | 'auto' | 'cli' | 'py'
+  whisperjav_exe?: string
+  whisperjav_preset?: WhisperJavPreset
+  whisperjav_use_cache?: boolean
+  whisperjav_cache_dir?: string
+  whisperjav_temp_dir?: string
+  whisper_language: string
+  whisper_vad_filter: boolean
+  whisper_vad_threshold: number
+  whisper_min_silence_ms: number
+  whisper_word_timestamps: boolean
+  whisper_beam_size: number
+  whisper_ff_mdx_kim2: boolean
+  whisper_condition_on_prev: boolean
+  whisper_prompt: string
+  whisper_cli_exe: string
+  whisper_cli_model_dir: string
+  default_prompt: string
+  translation_prompt: string
+  custom_glossary: string
+  // 流水线扩展项（同步写入 YiMu/config.json）
+  merge_enabled: boolean
+  merge_max_chars: number
+  enable_auto_asr_correction: boolean
+  export_mode: 'zh_only' | 'target_on_top' | 'source_on_top'
+  min_chinese_chars: number
+  min_duration: number
+  dedup_min_overlap: number
+  [key: string]: any
+}
+
+export interface YiMuCapabilities {
+  whisperjav_available?: boolean
+  whisperjav_exe?: string
+  cli_available: boolean
+  cli_exe: string
+  cli_model_dir: string
+  cli_models: string[]
+  ffmpeg_available: boolean
+  python_available: boolean
+  cuda_available: boolean
+  ollama_models: { name: string; size?: string }[]
+  error?: string
+}
+
+// 全局老板键配置
+export interface BossKeyConfig {
+  enabled: boolean
+  shortcut: string
+  muteSystem: boolean
+  minimizeForeground: boolean
+}
+
+// 悬停预览雪碧图
+export interface PreviewSpriteInfo {
+  exists: boolean
+  path: string | null
+  frames: number
+  duration: number
+}
+
+export interface PreviewBatchProgress {
+  running: boolean
+  total: number
+  done: number
+  failed: number
+  currentCode: string
+}
+
+// 观看记录条目
+export interface PlayHistoryItem {
+  history_id: number
+  video_id: number
+  played_at: string
+  code: string
+  category: VideoCategory
+  title: string
+  cover_path: string | null
+  file_path: string
+  duration: number | null
+  rating: number | null
+  play_count: number
+}
+
+// MPV 延时控节奏配置
+export type MpvCooldownMode = 'blackout' | 'open_url' | 'overlay_only'
+
+export interface MpvPaceConfig {
+  enabled: boolean
+  mpvPath: string
+  cooldownEnabled: boolean
+  cooldownShortcut: string
+  cooldownSeconds: number
+  cooldownBlackout: boolean
+  cooldownMode: MpvCooldownMode
+  cooldownUrl: string
+  intervalEnabled: boolean
+  intervalMode: 'fixed' | 'random'
+  intervalFixedSeconds: number
+  intervalMinSeconds: number
+  intervalMaxSeconds: number
+  intervalWarnSeconds: number
+  intervalCooldownSeconds: number
+  milestoneEnabled: boolean
+  milestoneMinutes: number
+}
+
+export interface MpvPaceStatus {
+  config: MpvPaceConfig
+  detectedMpvPath: string
+  shortcutRegistered: boolean
+  connected: boolean
+  isPaused: boolean
+  inCooldown: boolean
+  cooldownRemaining: number
+  activePlaySeconds: number
+  nextIntervalIn: number | null
 }

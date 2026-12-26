@@ -75,6 +75,8 @@ export async function initDatabase(): Promise<void> {
   addColumnIfNotExists('videos', 'ratingCount', 'INTEGER')
   addColumnIfNotExists('videos', 'file_size', 'INTEGER')
   addColumnIfNotExists('videos', 'frame_rate', 'REAL')
+  addColumnIfNotExists('videos', 'play_count', 'INTEGER DEFAULT 0')
+  addColumnIfNotExists('videos', 'last_played_at', 'TEXT')
 
   db.run(`
     CREATE TABLE IF NOT EXISTS actors (
@@ -116,6 +118,16 @@ export async function initDatabase(): Promise<void> {
     )
   `)
 
+  db.run(`
+    CREATE TABLE IF NOT EXISTS play_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      video_id INTEGER NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+      played_at TEXT DEFAULT (datetime('now', 'localtime'))
+    )
+  `)
+  db.run('CREATE INDEX IF NOT EXISTS idx_play_history_played_at ON play_history(played_at DESC)')
+  db.run('CREATE INDEX IF NOT EXISTS idx_play_history_video_id ON play_history(video_id)')
+
   // 创建索引
   db.run('CREATE INDEX IF NOT EXISTS idx_videos_code ON videos(code)')
   db.run('CREATE INDEX IF NOT EXISTS idx_videos_category ON videos(category)')
@@ -127,6 +139,36 @@ export async function initDatabase(): Promise<void> {
   addColumnIfNotExists('videos', 'label', 'TEXT')
   addColumnIfNotExists('videos', 'video_type', 'TEXT')
   addColumnIfNotExists('videos', 'product_code', 'TEXT')
+
+  // 喰译字幕队列持久化表
+  db.run(`
+    CREATE TABLE IF NOT EXISTS workflow_tasks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      video_id INTEGER NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+      subtitle_status TEXT NOT NULL DEFAULT 'pending',
+      overall_status TEXT NOT NULL DEFAULT 'queued',
+      current_stage TEXT,
+      progress INTEGER NOT NULL DEFAULT 0,
+      status_message TEXT,
+      error_message TEXT,
+      created_at TEXT DEFAULT (datetime('now', 'localtime')),
+      updated_at TEXT DEFAULT (datetime('now', 'localtime'))
+    )
+  `)
+  db.run('CREATE INDEX IF NOT EXISTS idx_workflow_tasks_video_id ON workflow_tasks(video_id)')
+  db.run('CREATE INDEX IF NOT EXISTS idx_workflow_tasks_status ON workflow_tasks(overall_status)')
+
+  // 快慢双通道在线预检与字幕来源字段增量迁移（存量任务默认 missed 直接走 GPU）
+  addColumnIfNotExists('workflow_tasks', 'online_status', "TEXT NOT NULL DEFAULT 'missed'")
+  addColumnIfNotExists('workflow_tasks', 'subtitle_source', 'TEXT')
+
+  // 存量数据库平滑迁移：清理历史遗留配置、无效任务与已废弃字段（幂等保护）
+  try { db.run("DELETE FROM settings WHERE key = 'lada_config'") } catch {}
+  try { db.run('DELETE FROM workflow_tasks WHERE run_subtitle = 0') } catch {}
+  try { db.run('ALTER TABLE workflow_tasks DROP COLUMN run_lada') } catch {}
+  try { db.run('ALTER TABLE workflow_tasks DROP COLUMN lada_status') } catch {}
+  try { db.run('ALTER TABLE workflow_tasks DROP COLUMN speed_or_eta') } catch {}
+  try { db.run('ALTER TABLE workflow_tasks DROP COLUMN run_subtitle') } catch {}
 
   // 保存数据库
   saveDatabase()
@@ -147,12 +189,18 @@ export function getCoversDir(): string {
   return join(app.getPath('userData'), 'covers')
 }
 
-// 设置读写
+// 设置读写（参数绑定，防止 SQL 注入并确保释放语句句柄）
 export function getSetting(key: string): string | null {
   try {
-    const row = db.exec(`SELECT value FROM settings WHERE key = '${key}'`)
-    if (row.length > 0 && row[0].values.length > 0) {
-      return row[0].values[0][0] as string
+    const stmt = db.prepare('SELECT value FROM settings WHERE key = ?')
+    try {
+      stmt.bind([key])
+      if (stmt.step()) {
+        const row = stmt.get()
+        return row[0] as string | null
+      }
+    } finally {
+      stmt.free()
     }
   } catch {}
   return null

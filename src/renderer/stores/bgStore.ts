@@ -80,6 +80,20 @@ function saveToDisk() {
   window.api.setSetting('bg_videos', JSON.stringify(s.videoWallpapers))
 }
 
+// 滑块调节防抖写盘，避免拖动时高频全库落盘卡顿
+const settingDebounceTimers = new Map<string, ReturnType<typeof setTimeout>>()
+function debouncedSetSetting(key: string, value: string, delay = 300) {
+  const existing = settingDebounceTimers.get(key)
+  if (existing) clearTimeout(existing)
+  settingDebounceTimers.set(
+    key,
+    setTimeout(() => {
+      settingDebounceTimers.delete(key)
+      window.api.setSetting(key, value)
+    }, delay)
+  )
+}
+
 export const useBgStore = create<BgState>((set, get) => ({
   mode: 'none',
   blur: 40,
@@ -115,9 +129,9 @@ export const useBgStore = create<BgState>((set, get) => ({
     }
   },
 
-  setBlur: (v) => { set({ blur: v }); window.api.setSetting('bg_blur', String(v)) },
-  setBrightness: (v) => { set({ brightness: v }); window.api.setSetting('bg_brightness', String(v)) },
-  setSaturation: (v) => { set({ saturation: v }); window.api.setSetting('bg_saturation', String(v)) },
+  setBlur: (v) => { set({ blur: v }); debouncedSetSetting('bg_blur', String(v)) },
+  setBrightness: (v) => { set({ brightness: v }); debouncedSetSetting('bg_brightness', String(v)) },
+  setSaturation: (v) => { set({ saturation: v }); debouncedSetSetting('bg_saturation', String(v)) },
 
   addImage: (path, name) => {
     const item: WallpaperItem = { id: genId(), path, name }

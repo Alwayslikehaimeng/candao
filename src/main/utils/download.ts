@@ -1,24 +1,19 @@
 import axios from 'axios'
 import { createWriteStream } from 'fs'
 import { pipeline } from 'stream/promises'
-import { detectSystemProxy } from './proxy'
+import { resolveEffectiveProxy } from './proxy'
 
-let cachedProxy: { protocol: string; host: string; port: number } | null = null
+export async function downloadImage(rawUrl: string, savePath: string): Promise<void> {
+  const url = rawUrl.startsWith('//') ? `https:${rawUrl}` : rawUrl
 
-async function getProxy() {
-  if (!cachedProxy) {
-    cachedProxy = await detectSystemProxy()
-  }
-  return cachedProxy || undefined
-}
-
-export async function downloadImage(url: string, savePath: string): Promise<void> {
   // 根据 URL 域名设置正确的 Referer
   let referer = 'https://www.google.com/'
   if (url.includes('javbus.com')) referer = 'https://www.javbus.com/'
   else if (url.includes('dmm.co.jp')) referer = 'https://www.dmm.co.jp/'
+  else if (url.includes('caribbeancom.com')) referer = 'https://www.caribbeancom.com/'
+  else if (url.includes('fc2.com')) referer = 'https://adult.contents.fc2.com/'
 
-  const proxy = await getProxy()
+  const proxy = await resolveEffectiveProxy()
 
   const config: any = {
     url,
@@ -30,7 +25,9 @@ export async function downloadImage(url: string, savePath: string): Promise<void
     },
     timeout: 30000
   }
-  if (proxy) config.proxy = { protocol: proxy.protocol, host: proxy.host, port: proxy.port }
+  if (proxy && proxy.protocol !== 'socks5') {
+    config.proxy = { protocol: proxy.protocol, host: proxy.host, port: proxy.port }
+  }
 
   const response = await axios(config)
 

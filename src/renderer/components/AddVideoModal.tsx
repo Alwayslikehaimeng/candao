@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { message, Input } from 'antd'
-import { SearchOutlined, LinkOutlined, SyncOutlined } from '@ant-design/icons'
+import { SearchOutlined, LinkOutlined, SyncOutlined, FolderOpenOutlined, ThunderboltOutlined } from '@ant-design/icons'
+import { useWorkflowStore } from '../stores/workflowStore'
 
 interface Props {
   open: boolean
@@ -27,6 +28,21 @@ export default function AddVideoModal({ open, onClose, onRefresh }: Props) {
   const [fetchingFallback, setFetchingFallback] = useState(false)
   // 用户自定义抓取网址
   const [sourceUrl, setSourceUrl] = useState('')
+  // 入库后自动生成中文字幕选项
+  const [autoSubtitle, setAutoSubtitle] = useState(true)
+  const enqueueWorkflow = useWorkflowStore((s) => s.enqueue)
+  const mouseDownOnOverlay = useRef(false)
+
+  useEffect(() => {
+    if (open) {
+      window.api
+        .getWorkflowGeneralConfig()
+        .then((cfg) => {
+          setAutoSubtitle(cfg.default_check_subtitle)
+        })
+        .catch(() => {})
+    }
+  }, [open])
 
   if (!open) return null
 
@@ -67,7 +83,7 @@ export default function AddVideoModal({ open, onClose, onRefresh }: Props) {
   }
 
   const handleFetchFromUrl = async () => {
-    if (!customUrl.trim()) return
+    if (!customUrl.trim() || fetchingFallback) return
     setFetchingFallback(true)
     try {
       message.loading({ content: '正在从 URL 抓取...', key: 'crawl' })
@@ -148,7 +164,15 @@ export default function AddVideoModal({ open, onClose, onRefresh }: Props) {
             message.loading({ content: '正在下载封面...', key: 'crawl' })
             await window.api.downloadImages(video.id, d.cover_url, d.sample_image_urls)
           }
-          message.success({ content: '添加成功', key: 'crawl' })
+          let subMsg = ''
+          if (autoSubtitle) {
+            const enq = await enqueueWorkflow([video.id])
+            subMsg = enq.skippedExistingCount > 0 ? '（已检测到本地字幕，自动跳过）' : '，已自动加入字幕队列'
+          }
+          message.success({
+            content: `添加成功${subMsg}`,
+            key: 'crawl'
+          })
           resetAndClose()
           return
         } else {
@@ -162,7 +186,7 @@ export default function AddVideoModal({ open, onClose, onRefresh }: Props) {
       }
 
       // 手动模式或其他分类
-      await window.api.createVideo({
+      const created = await window.api.createVideo({
         code, category, file_path: filePath,
         title: title || code,
         duration: videoInfo.duration,
@@ -173,7 +197,12 @@ export default function AddVideoModal({ open, onClose, onRefresh }: Props) {
         frame_rate: videoInfo.frame_rate
       })
 
-      message.success('添加成功')
+      let subMsg = ''
+      if (autoSubtitle) {
+        const enq = await enqueueWorkflow([created.id])
+        subMsg = enq.skippedExistingCount > 0 ? '（已检测到本地字幕，自动跳过）' : '，已自动加入字幕队列'
+      }
+      message.success(`添加成功${subMsg}`)
       resetAndClose()
     } catch (e: any) {
       message.error('添加失败: ' + e.message)
@@ -191,13 +220,23 @@ export default function AddVideoModal({ open, onClose, onRefresh }: Props) {
   }
 
   const handleClose = () => {
+    if (loading || fetchingFallback) return
     setCode(''); setFilePath(''); setTitle(''); setActors(''); setTags(''); setSourceUrl('')
     setSkipFetch(false); setLoading(false); setShowFallback(false); setCustomUrl('')
     onClose()
   }
 
   return (
-    <div className="modal-overlay" onClick={handleClose}>
+    <div
+      className="modal-overlay"
+      onMouseDown={(e) => {
+        mouseDownOnOverlay.current = e.target === e.currentTarget
+      }}
+      onClick={(e) => {
+        if (mouseDownOnOverlay.current && e.target === e.currentTarget) handleClose()
+        mouseDownOnOverlay.current = false
+      }}
+    >
       <div className="modal-content" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <div className="modal-title">添加视频</div>
@@ -241,7 +280,7 @@ export default function AddVideoModal({ open, onClose, onRefresh }: Props) {
             <label className="form-label">视频文件</label>
             <div style={{ display: 'flex', gap: 8 }}>
               <input className="form-input" placeholder="点击右侧按钮选择文件" value={filePath} readOnly style={{ flex: 1 }} />
-              <button className="btn-succubus btn-succubus-secondary" onClick={handleSelectFile}>📂 选择</button>
+              <button className="btn-succubus btn-succubus-secondary" onClick={handleSelectFile}><FolderOpenOutlined /> 选择</button>
             </div>
           </div>
 
@@ -299,6 +338,31 @@ export default function AddVideoModal({ open, onClose, onRefresh }: Props) {
               </div>
             </>
           )}
+          {/* 入库后自动字幕队列选项 */}
+          <div
+            style={{
+              marginTop: 14,
+              padding: '10px 12px',
+              borderRadius: 10,
+              background: 'rgba(255,143,177,0.06)',
+              border: '1px solid rgba(255,143,177,0.18)'
+            }}
+          >
+            <div style={{ fontSize: 12, fontWeight: 600, color: '#f3f4f6', marginBottom: 8 }}>
+              <ThunderboltOutlined /> 入库后自动后台字幕（单通道 GPU 串行）
+            </div>
+            <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap', color: '#e5e7eb' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontSize: 13 }}>
+                <input
+                  type="checkbox"
+                  checked={autoSubtitle}
+                  onChange={(e) => setAutoSubtitle(e.target.checked)}
+                  style={{ accentColor: 'var(--candao-pink)', width: 15, height: 15 }}
+                />
+                <span>自动生成中文字幕（喰译）</span>
+              </label>
+            </div>
+          </div>
         </div>
         <div className="modal-footer">
           <button className="btn-succubus btn-succubus-ghost" onClick={handleClose}>取消</button>

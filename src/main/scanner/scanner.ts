@@ -1,5 +1,5 @@
-import { readdirSync, statSync } from 'fs'
-import { join, extname, basename } from 'path'
+import { readdirSync } from 'fs'
+import { join, extname } from 'path'
 import { parseCode } from './parser'
 import type { ScanResult } from '../../shared/types'
 
@@ -9,9 +9,15 @@ export function scanFolder(folderPath: string): ScanResult[] {
   const results: ScanResult[] = []
 
   function scan(dir: string) {
-    const entries = readdirSync(dir, { withFileTypes: true })
+    let entries
+    try {
+      entries = readdirSync(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
 
     for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue
       const fullPath = join(dir, entry.name)
 
       if (entry.isDirectory()) {

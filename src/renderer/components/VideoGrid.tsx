@@ -1,4 +1,5 @@
 import VideoCard from './VideoCard'
+import { useEffectiveGridColumns } from '../stores/layoutStore'
 import type { Video } from '../../shared/types'
 
 interface Props {
@@ -40,13 +41,20 @@ function groupBySeries(videos: Video[]): { series: string; videos: Video[] }[] {
 }
 
 export default function VideoGrid({ videos, onViewDetail, onRefresh, selectable, selectedIds, onToggleSelect, sortBy, centerIndex }: Props) {
+  const { activeColumns } = useEffectiveGridColumns()
+  const gridClass = activeColumns > 0 ? 'video-grid video-grid-fixed' : 'video-grid'
+  const gridStyle = activeColumns > 0
+    ? { gridTemplateColumns: `repeat(${activeColumns}, minmax(0, 1fr))` }
+    : undefined
+
   // 非系列排序 → 平铺（默认）
   if (sortBy !== 'series') {
     return (
-      <div className="video-grid" key="flat">
+      <div className={gridClass} style={gridStyle} key="flat">
         {videos.map((video, index) => (
           <div
             key={video.id}
+            className="video-grid-item"
             style={cardAnim(index, centerIndex)}
           >
             <VideoCard
@@ -56,6 +64,7 @@ export default function VideoGrid({ videos, onViewDetail, onRefresh, selectable,
               selectable={selectable}
               selected={selectedIds?.has(video.id)}
               onToggleSelect={onToggleSelect}
+              showPlayCount={sortBy === 'play_count'}
             />
           </div>
         ))}
@@ -82,11 +91,11 @@ export default function VideoGrid({ videos, onViewDetail, onRefresh, selectable,
             </div>
           )}
           {!section.series && hasNamed && <div className="series-divider" />}
-          <div className="video-grid">
+          <div className={gridClass} style={gridStyle}>
             {section.videos.map(video => {
               const idx = animIndex++
               return (
-                <div key={video.id} style={cardAnim(idx, centerIndex)}>
+                <div key={video.id} className="video-grid-item" style={cardAnim(idx, centerIndex)}>
                   <VideoCard
                     video={video}
                     onViewDetail={onViewDetail}

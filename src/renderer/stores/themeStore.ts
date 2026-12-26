@@ -12,13 +12,11 @@ interface ThemeStore {
   initTheme: () => Promise<void>
 }
 
-function getSystemTheme(): 'light' | 'dark' {
-  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
-}
-
 function applyTheme(theme: 'light' | 'dark') {
   document.documentElement.setAttribute('data-theme', theme)
 }
+
+let themeCheckTimer: ReturnType<typeof setInterval> | null = null
 
 function getTimeBasedTheme(start: number, end: number): 'light' | 'dark' {
   const hour = new Date().getHours()
@@ -79,8 +77,9 @@ export const useThemeStore = create<ThemeStore>((set, get) => ({
     set({ effectiveTheme: effective })
     applyTheme(effective)
 
-    // 每分钟检查一次定时切换
-    setInterval(() => {
+    // 每分钟检查一次定时切换（单例定时器，避免 StrictMode 重复创建）
+    if (themeCheckTimer) clearInterval(themeCheckTimer)
+    themeCheckTimer = setInterval(() => {
       if (get().mode === 'auto') {
         const { darkStart: s, darkEnd: e } = get()
         const newTheme = getTimeBasedTheme(s, e)

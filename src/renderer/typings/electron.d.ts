@@ -1,4 +1,27 @@
-import type { Video, VideoFilters, ScanResult, CrawlResult, VideoInfo, ProxyConfig, TagWithCount } from '../../shared/types'
+import type {
+  Video,
+  VideoFilters,
+  ScanResult,
+  CrawlResult,
+  VideoInfo,
+  ProxyConfig,
+  TagWithCount,
+  WorkflowSnapshot,
+  EnqueueOptions,
+  EnqueueWorkflowResult,
+  LocalSubtitleStatus,
+  WorkflowGeneralConfig,
+  YiMuConfig,
+  YiMuCapabilities,
+  BossKeyConfig,
+  MpvPaceConfig,
+  MpvPaceStatus,
+  PreviewSpriteInfo,
+  PreviewBatchProgress,
+  PlayHistoryItem,
+  AiPromptMode,
+  AiTestResult
+} from '../../shared/types'
 
 interface ElectronAPI {
   listVideos: (filters: VideoFilters) => Promise<Video[]>
@@ -33,11 +56,68 @@ interface ElectronAPI {
   setApiBase: (base: string) => Promise<void>
   getModel: () => Promise<string>
   setModel: (model: string) => Promise<void>
+  testAiTranslation: (override?: {
+    apiKey?: string
+    apiBase?: string
+    modelName?: string
+    promptMode?: AiPromptMode
+    useProxy?: boolean
+  }) => Promise<AiTestResult>
   openFileDialog: (forImages?: boolean) => Promise<string | null>
   openFolderDialog: () => Promise<string | null>
   openExternal: (url: string) => Promise<void>
   getSetting: (key: string) => Promise<string | null>
   setSetting: (key: string, value: string) => Promise<void>
+  openExecutableDialog: (filters?: { name: string; extensions: string[] }[]) => Promise<string | null>
+
+  getWorkflowSnapshot: () => Promise<WorkflowSnapshot>
+  enqueueWorkflow: (videoIds: number[], options?: EnqueueOptions) => Promise<EnqueueWorkflowResult>
+  checkSubtitle: (filePath: string) => Promise<LocalSubtitleStatus>
+  pauseWorkflow: () => Promise<WorkflowSnapshot>
+  resumeWorkflow: () => Promise<WorkflowSnapshot>
+  cancelWorkflowTask: (taskId: number) => Promise<WorkflowSnapshot>
+  retryWorkflowTask: (taskId: number) => Promise<WorkflowSnapshot>
+  clearFinishedWorkflowTasks: () => Promise<WorkflowSnapshot>
+  clearWorkflowLogs: () => Promise<WorkflowSnapshot>
+  onWorkflowUpdated: (callback: (snapshot: WorkflowSnapshot) => void) => () => void
+  onWorkflowVideoUpdated: (callback: (videoId: number) => void) => () => void
+
+  getWorkflowGeneralConfig: () => Promise<WorkflowGeneralConfig>
+  saveWorkflowGeneralConfig: (patch: Partial<WorkflowGeneralConfig>) => Promise<WorkflowGeneralConfig>
+  getYiMuConfig: () => Promise<YiMuConfig>
+  saveYiMuConfig: (patch: Partial<YiMuConfig>) => Promise<YiMuConfig>
+  probeYiMu: (dirOverride?: string, pythonOverride?: string) => Promise<YiMuCapabilities>
+
+  getBossKeyConfig: () => Promise<{ config: BossKeyConfig; registered: boolean }>
+  saveBossKeyConfig: (
+    patch: Partial<BossKeyConfig>
+  ) => Promise<{ config: BossKeyConfig; registered: boolean; error?: string }>
+  setBossKeySuspended: (suspended: boolean) => Promise<void>
+
+  getMpvPaceStatus: () => Promise<MpvPaceStatus>
+  saveMpvPaceConfig: (
+    patch: Partial<MpvPaceConfig>
+  ) => Promise<{ status: MpvPaceStatus; error?: string }>
+  detectMpvPath: () => Promise<string>
+  toggleMpvCooldown: () => Promise<boolean>
+  setMpvPaceShortcutSuspended: (suspended: boolean) => Promise<void>
+  onMpvPaceStatusChanged: (callback: (status: MpvPaceStatus) => void) => () => void
+
+  getPreviewSprite: (videoId: number) => Promise<PreviewSpriteInfo>
+  ensurePreviewSprite: (videoId: number) => Promise<PreviewSpriteInfo>
+  startBatchPreview: () => Promise<PreviewBatchProgress>
+  stopBatchPreview: () => Promise<PreviewBatchProgress>
+  getPreviewBatchProgress: () => Promise<PreviewBatchProgress>
+  getPreviewCacheStats: () => Promise<{ count: number; totalBytes: number }>
+  clearPreviewCache: () => Promise<{ deleted: number; freedBytes: number }>
+  onPreviewBatchProgress: (callback: (progress: PreviewBatchProgress) => void) => () => void
+
+  listPlayHistory: (limit?: number) => Promise<PlayHistoryItem[]>
+  listTopPlayedVideos: (limit?: number) => Promise<PlayHistoryItem[]>
+  deletePlayHistoryItem: (historyId: number) => Promise<void>
+  clearPlayHistory: () => Promise<void>
+
+  setTitleBarTheme: (isDark: boolean) => Promise<void>
 }
 
 declare global {
