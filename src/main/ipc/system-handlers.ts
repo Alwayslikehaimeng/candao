@@ -2,7 +2,7 @@ import { ipcMain, shell, dialog, BrowserWindow } from 'electron'
 import type { OpenDialogOptions } from 'electron'
 import { scanFolder, parseCode } from '../scanner/scanner'
 import { probeVideo } from '../ffprobe/probe'
-import { getSetting, setSetting } from '../database/schema'
+import { getSetting, getSettingsBatch, setSetting } from '../database/schema'
 import {
   setApiKey,
   setApiBase,
@@ -20,7 +20,7 @@ import type { AiPromptMode } from '../../shared/types'
 import { detectSystemProxy, getProxyConfig, setProxyConfig } from '../utils/proxy'
 import { nextRandomVideo } from './video-handlers'
 import { getVideo, recordVideoPlayByPath, recordVideoPlayById } from '../database/video'
-import { getVaultRecordByPath, issueVaultStreamForVideo } from '../vault/vault-manager'
+import { ensureVaultStreamStarted, getVaultRecordByPath, issueVaultStreamForVideo } from '../vault/vault-manager'
 import { getBossKeyStatus, saveBossKeyConfig, setBossKeySuspended } from '../utils/boss-key'
 import {
   playWithMpvOrDefault,
@@ -61,10 +61,15 @@ export function registerSystemHandlers(): void {
     }).catch(() => {})
   }
 
-  // AI 翻译设置（默认指向本地 Ollama + Sakura-14B）
+  // AI 翻译设置（默认指向本地 Ollama + Sakura-14B Qwen3 v2）
   const savedKey = getSetting('api_key') || ''
   const savedBase = getSetting('api_base') || DEFAULT_AI_BASE
-  const savedModel = getSetting('model_name') || DEFAULT_AI_MODEL
+  let savedModel = getSetting('model_name') || DEFAULT_AI_MODEL
+  // 自动迁移已移除的旧版 Qwen2.5-v1.0 模型名至 Qwen3-v2.0beta1
+  if (/sakura-14b-qwen2\.5-v1\.0/i.test(savedModel)) {
+    savedModel = DEFAULT_AI_MODEL
+    setSetting('model_name', savedModel)
+  }
   const savedPromptMode = (getSetting('ai_prompt_mode') || 'auto') as AiPromptMode
   const savedAiUseProxy = getSetting('ai_use_proxy') === 'true'
   setApiKey(savedKey)
@@ -88,6 +93,7 @@ export function registerSystemHandlers(): void {
     if (!filePath) return
     const vaultRec = getVaultRecordByPath(filePath)
     if (vaultRec) {
+      await ensureVaultStreamStarted().catch(() => {})
       const session = issueVaultStreamForVideo(vaultRec.video_id)
       if (!session) {
         const msg = `加密视频文件不存在或流服务未就绪: ${filePath}`
@@ -113,6 +119,7 @@ export function registerSystemHandlers(): void {
     const err = await playWithMpvOrDefault(filePath)
     if (err) {
       console.error('[播放] 打开失败:', filePath, err)
+      throw new Error(err)
     } else {
       recordVideoPlayByPath(filePath)
     }
@@ -123,6 +130,7 @@ export function registerSystemHandlers(): void {
     if (video?.file_path) {
       const vaultRec = getVaultRecordByPath(video.file_path)
       if (vaultRec) {
+        await ensureVaultStreamStarted().catch(() => {})
         const session = issueVaultStreamForVideo(video.id)
         if (session) {
           const mediaTitle = `${video.code} ${video.title || ''}`.trim()
@@ -153,6 +161,7 @@ export function registerSystemHandlers(): void {
   ipcMain.handle('ffprobe:probe', async (_, filePath: string) => {
     try {
       const vaultRec = getVaultRecordByPath(filePath)
+      if (vaultRec) await ensureVaultStreamStarted().catch(() => {})
       const target = vaultRec ? issueVaultStreamForVideo(vaultRec.video_id)?.videoUrl || filePath : filePath
       const info = await probeVideo(target)
       return { success: true, data: info }
@@ -332,9 +341,13 @@ export function registerSystemHandlers(): void {
     }
   })
 
-  // 通用设置
+  // 通用设置（含批量读取，消除前端启动期串行 IPC 瀑布）
   ipcMain.handle('settings:get', (_, key: string) => {
     return getSetting(key)
+  })
+
+  ipcMain.handle('settings:getBatch', (_, keys: string[]) => {
+    return getSettingsBatch(Array.isArray(keys) ? keys : [])
   })
 
   ipcMain.handle('settings:set', (_, key: string, value: string) => {

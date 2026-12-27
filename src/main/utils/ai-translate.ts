@@ -1,4 +1,4 @@
-import axios from 'axios'
+import { httpPostJson, type HttpRequestOptions } from './http'
 import { getActiveProxy } from './proxy'
 import { acquireOllama } from './ollama-manager'
 import { translateTagsSync, needsTranslation } from '../crawler/tag-dict'
@@ -6,9 +6,9 @@ import type { CrawlResult } from '../../shared/types'
 
 export type AiPromptMode = 'auto' | 'sakura' | 'general'
 
-// 默认指向本地 Ollama + Sakura-14B
+// 默认指向本地 Ollama + Sakura-14B (Qwen3 v2.0beta1)
 export const DEFAULT_AI_BASE = 'http://127.0.0.1:11434/v1'
-export const DEFAULT_AI_MODEL = 'Sakura-14B-Qwen2.5-v1.0-GGUF:Q4_K_M'
+export const DEFAULT_AI_MODEL = 'sakura-14b-qwen3-v2.0beta1:q4km'
 
 let apiKey = ''
 let apiBase = DEFAULT_AI_BASE
@@ -90,26 +90,22 @@ export function isAiConfigured(): boolean {
   return !!apiKey
 }
 
-function buildRequestConfig(timeoutMs: number): Record<string, any> {
+function buildRequestConfig(timeoutMs: number): HttpRequestOptions {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
-    // 本地 Ollama 允许任意非空 Bearer 或无 Authorization，传占位值兼容所有网关
     Authorization: `Bearer ${apiKey || 'ollama'}`
   }
 
-  const config: Record<string, any> = {
-    timeout: timeoutMs,
-    headers
+  const config: HttpRequestOptions = {
+    timeoutMs,
+    headers,
+    proxy: false
   }
 
-  // 本地服务强制直连；远程服务仅在用户显式开启 aiUseProxy 时走代理
+  // 本地服务强制直连；远程服务仅在用户显式开启 aiUseProxy 时走代理（原生支持 HTTP + SOCKS5）
   if (!isLocalEndpoint(apiBase) && aiUseProxy) {
     const proxy = getActiveProxy()
-    if (proxy && proxy.protocol !== 'socks5') {
-      config.proxy = { protocol: proxy.protocol, host: proxy.host, port: proxy.port }
-    }
-  } else {
-    config.proxy = false
+    if (proxy) config.proxy = proxy
   }
 
   return config
@@ -200,7 +196,7 @@ async function callChatCompletion(
         num_predict: options.maxTokens
       }
       if (options.topP !== undefined) ollamaOptions.top_p = options.topP
-      const res = await axios.post(
+      const res = await httpPostJson(
         `${origin}/api/chat`,
         {
           model: modelName,
@@ -228,7 +224,7 @@ async function callChatCompletion(
     if (options.topP !== undefined) body.top_p = options.topP
     if (options.frequencyPenalty !== undefined) body.frequency_penalty = options.frequencyPenalty
 
-    const res = await axios.post(`${apiBase}/chat/completions`, body, buildRequestConfig(timeoutMs))
+    const res = await httpPostJson(`${apiBase}/chat/completions`, body, buildRequestConfig(timeoutMs))
     const choice = res.data?.choices?.[0]
     const content: string = stripThinkBlocks(choice?.message?.content || '')
     return { content, finishReason: choice?.finish_reason as string | undefined }
@@ -283,12 +279,25 @@ function buildSakuraUserPrompt(text: string): string {
   return `根据以下术语表（可以为空）：\n${dictLines}\n将下面的日文文本根据对应关系和备注翻译成中文：\n${text}`
 }
 
+function isSakuraV2Model(model: string): boolean {
+  const m = (model || '').toLowerCase()
+  return m.includes('sakura') && (m.includes('v2') || m.includes('qwen3'))
+}
+
+function buildSakuraMessages(userContent: string): { role: 'system' | 'user'; content: string }[] {
+  // Sakura v2.0 (Qwen3) 官方 README 删除了 system prompt，仅保留 user/assistant 轮次
+  if (isSakuraV2Model(modelName)) {
+    return [{ role: 'user', content: userContent }]
+  }
+  return [
+    { role: 'system', content: SAKURA_SYSTEM_PROMPT },
+    { role: 'user', content: userContent }
+  ]
+}
+
 async function sakuraTranslateText(text: string, maxTokens = 1024, preserveNewlines = false): Promise<string> {
   const result = await callChatCompletion(
-    [
-      { role: 'system', content: SAKURA_SYSTEM_PROMPT },
-      { role: 'user', content: buildSakuraUserPrompt(text) }
-    ],
+    buildSakuraMessages(buildSakuraUserPrompt(text)),
     {
       maxTokens,
       temperature: 0.1,
@@ -307,14 +316,11 @@ async function sakuraTranslateShortList(items: string[]): Promise<Record<string,
 
   const map: Record<string, string> = {}
 
-  // 使用 Sakura v1.0 原生多行翻译格式（比附加复杂格式指令更稳）
+  // 使用 Sakura 原生多行翻译格式（比附加复杂格式指令更稳）
   try {
     const joined = unique.join('\n')
     const raw = await callChatCompletion(
-      [
-        { role: 'system', content: SAKURA_SYSTEM_PROMPT },
-        { role: 'user', content: buildSakuraUserPrompt(joined) }
-      ],
+      buildSakuraMessages(buildSakuraUserPrompt(joined)),
       {
         maxTokens: Math.min(1024, Math.max(256, unique.length * 40)),
         temperature: 0.1,
