@@ -339,8 +339,7 @@ export default function DetailPage({ videoId, onBack }: Props) {
         <button className="detail-back-btn" onClick={onBack}>
           <ArrowLeftOutlined /> 返回
         </button>
-        <span style={{
-          padding: '3px 10px', borderRadius: 6, fontSize: 11, fontWeight: 600,
+        <span className="detail-topbar-badge" style={{
           background: categoryColors[video.category] + '20', color: categoryColors[video.category]
         }}>
           {video.category.toUpperCase()}
@@ -349,14 +348,8 @@ export default function DetailPage({ videoId, onBack }: Props) {
         {video.is_encrypted && (
           <span
             title={`已加密伪装保护\n原始文件：${video.original_filename || video.code}\n伪装路径：${video.file_path}\n加密字幕：${video.vault_subtitle_count || 0} 个`}
+            className="detail-topbar-badge"
             style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 4,
-              padding: '2px 8px',
-              borderRadius: 6,
-              fontSize: 11,
-              fontWeight: 600,
               background: 'rgba(22,163,74,0.14)',
               color: '#16a34a',
               border: '1px solid rgba(22,163,74,0.28)'
@@ -380,27 +373,29 @@ export default function DetailPage({ videoId, onBack }: Props) {
             }
           }}
         >
-          <PlayCircleOutlined /> 播放
+          <PlayCircleOutlined /> <span className="detail-action-btn-label">播放</span>
         </button>
         <button
           className="detail-action-btn"
           onClick={() => handleEnqueue(hasLocalSubtitle)}
           title={hasLocalSubtitle ? '跳过迅雷现成字幕，强制用本地喰译重新生成并覆盖' : '优先迅雷严苛预检，未达标自动转入喰译生成'}
         >
-          <ThunderboltOutlined /> {hasLocalSubtitle ? '已有字幕 · 强制喰译重制' : '生成中文字幕'}
+          <ThunderboltOutlined /> <span className="detail-action-btn-label">重译</span>
         </button>
         <button className="detail-action-btn" onClick={handleFetch} disabled={fetching}>
-          <SyncOutlined spin={fetching} /> {fetching ? '抓取中...' : '抓取'}
+          <SyncOutlined spin={fetching} /> <span className="detail-action-btn-label">{fetching ? '抓取中' : '抓取'}</span>
         </button>
         {fanzaUrl && (
           <button className="detail-action-btn" onClick={() => window.api.openExternal(fanzaUrl!)}>
-            <GlobalOutlined /> {video.source === 'JavBus' ? 'JavBus' : video.source === 'Caribbeancom' ? 'Caribbean' : 'FANZA'}
+            <GlobalOutlined /> <span className="detail-action-btn-label">{video.source === 'JavBus' ? 'JavBus' : video.source === 'Caribbeancom' ? 'Caribbean' : 'FANZA'}</span>
           </button>
         )}
         <button className="detail-action-btn" onClick={() => setEditing(!editing)}>
-          {editing ? '取消' : <><EditOutlined /> 编辑</>}
+          {editing
+            ? <span className="detail-action-btn-label">取消</span>
+            : <><EditOutlined /> <span className="detail-action-btn-label">编辑</span></>}
         </button>
-        <button className="detail-action-btn danger" onClick={handleDelete}>
+        <button className="detail-action-btn detail-action-btn-icon danger" onClick={handleDelete}>
           <DeleteOutlined />
         </button>
       </div>
