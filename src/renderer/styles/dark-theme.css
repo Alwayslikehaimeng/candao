@@ -65,10 +65,6 @@
   color: #6A6A80;
 }
 
-[data-theme="dark"] .video-card-badge {
-  background: rgba(0, 0, 0, 0.7);
-}
-
 [data-theme="dark"] .detail-right {
   border-left-color: #2A3A5C;
 }

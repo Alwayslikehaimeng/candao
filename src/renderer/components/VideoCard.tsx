@@ -29,8 +29,6 @@ function formatCardDuration(seconds: number | null): string | null {
   return h > 0 ? `${h}h${m}m` : `${m}m`
 }
 
-const CATEGORY_LABELS: Record<string, string> = { av: 'AV', fc2: 'FC2', other: '其他' }
-
 interface Props {
   video: Video
   onViewDetail: (video: Video) => void
@@ -278,8 +276,6 @@ const VideoCard = React.memo(function VideoCard({
         {scrubActive && scrubLoading && !spriteReady && (
           <div className="video-card-scrub-loading">预览生成中...</div>
         )}
-
-        <div className="video-card-badge">{CATEGORY_LABELS[video.category]}</div>
 
         {activeTask && (
           <div

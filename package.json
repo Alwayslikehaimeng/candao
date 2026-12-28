@@ -1,6 +1,6 @@
 {
   "name": "candao",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "喰导 - 本地视频归档与管理桌面端",
   "main": "./out/main/index.js",
   "author": "CanDao Team",
