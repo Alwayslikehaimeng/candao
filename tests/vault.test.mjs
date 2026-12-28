@@ -259,3 +259,35 @@ test('Windows NTFS ACL 防删除锁：锁定后仍可读取/浏览/新建同目�
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('Windows ACL 的 PowerShell 子进程隔离外部的 PSModulePath 污染', { skip: process.platform !== 'win32' }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'candao-vault-acl-env-'))
+  const filePath = join(dir, 'locked.pdf')
+  const calls = []
+  const mockedAclMod = loadTsModule('src/main/vault/windows-acl.ts', {
+    child_process: {
+      execFileSync: (...args) => {
+        calls.push(args)
+        return ''
+      }
+    }
+  })
+  const previousModulePath = process.env.PSModulePath
+  try {
+    writeFileSync(filePath, 'test content')
+    process.env.PSModulePath = 'C:\\Program Files\\PowerShell\\7\\Modules;POLLUTED_PS7_MODULES'
+    mockedAclMod.lockFile(filePath, true)
+
+    const psCall = calls.find((args) => args[0] === 'powershell.exe')
+    assert.ok(psCall, '应调用 Windows PowerShell 设置 ACL')
+    const childEnv = psCall[2].env
+    assert.ok(childEnv, 'PowerShell 子进程应显式传入环境变量')
+    assert.equal(childEnv.PSModulePath.includes('PowerShell\\7'), false)
+    assert.equal(childEnv.PSModulePath.includes('POLLUTED_PS7_MODULES'), false)
+    assert.match(childEnv.PSModulePath, /WindowsPowerShell/i)
+  } finally {
+    if (previousModulePath === undefined) delete process.env.PSModulePath
+    else process.env.PSModulePath = previousModulePath
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

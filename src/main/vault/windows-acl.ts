@@ -1,6 +1,6 @@
 import { execFileSync } from 'child_process'
 import { existsSync } from 'fs'
-import { parse } from 'path'
+import { join, parse } from 'path'
 
 const EXEC_OPTS = { windowsHide: true, stdio: 'pipe' as const, timeout: 15000 }
 
@@ -11,13 +11,29 @@ function getCurrentUsername(): string {
   return process.env.USERNAME || ''
 }
 
+function buildWindowsPowerShellEnv(): NodeJS.ProcessEnv {
+  const systemRoot = process.env.SystemRoot || process.env.windir || 'C:\\Windows'
+  const programFiles = process.env.ProgramFiles || 'C:\\Program Files'
+  const modulePaths: string[] = []
+  if (process.env.USERPROFILE) {
+    modulePaths.push(join(process.env.USERPROFILE, 'Documents', 'WindowsPowerShell', 'Modules'))
+  }
+  modulePaths.push(join(programFiles, 'WindowsPowerShell', 'Modules'))
+  modulePaths.push(join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'Modules'))
+  return {
+    ...process.env,
+    // pwsh 7 的 PSModulePath 会被 Windows PowerShell 5.1 继承，导致 Get-Acl/Set-Acl 无法加载内置模块
+    PSModulePath: modulePaths.join(';')
+  }
+}
+
 function runPowerShell(script: string): string {
   // 通过 Base64 EncodedCommand 彻底避免中文路径、空格和引号转义问题
   const encoded = Buffer.from(script, 'utf16le').toString('base64')
   return execFileSync(
     'powershell.exe',
     ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
-    { ...EXEC_OPTS, encoding: 'utf8' }
+    { ...EXEC_OPTS, encoding: 'utf8', env: buildWindowsPowerShellEnv() }
   )
 }
 
