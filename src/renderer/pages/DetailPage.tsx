@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef } from 'react'
-import { message, Rate, Input } from 'antd'
+import { message, Rate, Input, Modal } from 'antd'
 import {
   ArrowLeftOutlined,
   PlayCircleOutlined,
@@ -21,6 +21,7 @@ import {
 import StarRating from '../components/StarRating'
 import DeleteVideoModal from '../components/DeleteVideoModal'
 import { useWorkflowStore, selectActiveTaskForVideo } from '../stores/workflowStore'
+import { toFileUrl } from '../utils/format'
 import type { Video } from '../../shared/types'
 
 interface Props {
@@ -145,13 +146,8 @@ export default function DetailPage({ videoId, onBack }: Props) {
       setLabel(v.label || '')
       setVideoType(v.video_type || '')
       setProductCode(v.product_code || '')
-      if (v.cover_path) {
-        setPreviewImg(`file://${v.cover_path}`)
-      } else if (v.sample_images && v.sample_images.length > 0) {
-        setPreviewImg(`file://${v.sample_images[0].local_path}`)
-      } else {
-        setPreviewImg(null)
-      }
+      const firstImg = toFileUrl(v.cover_path) || toFileUrl(v.sample_images?.[0]?.local_path)
+      setPreviewImg(firstImg || null)
     } catch (e: any) {
       if (seq === loadSeqRef.current) {
         message.error('加载视频详情失败: ' + (e?.message || e))
@@ -262,19 +258,26 @@ export default function DetailPage({ videoId, onBack }: Props) {
     }
   }
 
-  // 删除示例图
-  const handleDeleteSampleImage = async (src: string) => {
-    if (!video) return
-    const localPath = src.replace('file://', '')
-    if (!confirm('确定删除这张图片？')) return
-    try {
-      await window.api.deleteSampleImage(videoId, localPath)
-      if (previewImg === src) setPreviewImg(null)
-      await loadVideo()
-      message.success('已删除')
-    } catch (e: any) {
-      message.error('删除失败: ' + e.message)
-    }
+  // 删除示例图（直接传原始 localPath，规避 URL 编码反解错位，并用非阻塞 confirmModal 替代原生 confirm）
+  const handleDeleteSampleImage = (src: string, localPath: string) => {
+    if (!video || !localPath) return
+    Modal.confirm({
+      title: '删除预览图',
+      content: '确定删除这张预览图吗？',
+      okText: '删除',
+      cancelText: '取消',
+      okButtonProps: { danger: true },
+      onOk: async () => {
+        try {
+          await window.api.deleteSampleImage(videoId, localPath)
+          if (previewImg === src) setPreviewImg(null)
+          await loadVideo()
+          message.success('已删除')
+        } catch (e: any) {
+          message.error('删除失败: ' + e.message)
+        }
+      }
+    })
   }
 
   // 上传预览图
@@ -323,8 +326,10 @@ export default function DetailPage({ videoId, onBack }: Props) {
   const categoryColors: Record<string, string> = { av: '#FF8FB1', fc2: '#9B59B6', other: '#4ECDC4' }
 
   const allImages = [
-    ...(video.cover_path ? [{ src: `file://${video.cover_path}`, type: 'cover' as const }] : []),
-    ...(video.sample_images?.map(img => ({ src: `file://${img.local_path}`, type: 'sample' as const })) || [])
+    ...(video.cover_path ? [{ src: toFileUrl(video.cover_path), localPath: video.cover_path, type: 'cover' as const }] : []),
+    ...(video.sample_images
+      ?.filter((img) => Boolean(img.local_path))
+      .map((img) => ({ src: toFileUrl(img.local_path), localPath: img.local_path as string, type: 'sample' as const })) || [])
   ]
 
   return (
@@ -494,7 +499,7 @@ export default function DetailPage({ videoId, onBack }: Props) {
               >
                 <img src={img.src} alt="" />
                 {editing && img.type === 'sample' && (
-                  <div className="detail-thumb-delete" onClick={(e) => { e.stopPropagation(); handleDeleteSampleImage(img.src) }}>✕</div>
+                  <div className="detail-thumb-delete" onClick={(e) => { e.stopPropagation(); handleDeleteSampleImage(img.src, img.localPath) }}>✕</div>
                 )}
               </div>
             ))}

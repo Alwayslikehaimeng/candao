@@ -37,7 +37,13 @@ export type FilterResult =
       reason: string
     }
 
-const tw2cnConverter = OpenCC.Converter({ from: 'tw', to: 'cn' })
+let tw2cnConverter: ((s: string) => string) | null = null
+function getTw2Cn(): (s: string) => string {
+  if (!tw2cnConverter) {
+    tw2cnConverter = OpenCC.Converter({ from: 'tw', to: 'cn' })
+  }
+  return tw2cnConverter
+}
 
 const VIDEO_EXT_RE = /\.(mp4|mkv|avi|wmv|flv|webm|mov|ts|m2ts|rmvb|mpg|mpeg|m4v|vob|srt|ass|ssa)$/i
 const QUALITY_TAG_RE = /(?:[_-](?:4k|2k|8k|2160p|1080p|720p|480p|360p|hd|fhd|uhd|sd|hq|60fps))+$/i
@@ -674,8 +680,9 @@ export function evaluateAndCleanSubtitle(
 
   // 第 5 层：自动字级繁转简 + 综合质量评分
   let changedHanCount = 0
+  const conv = getTw2Cn()
   const simplifiedCues: SubtitleCue[] = cleanCues.map((cue) => {
-    const converted = tw2cnConverter(cue.text)
+    const converted = conv(cue.text)
     if (converted !== cue.text) {
       const len = Math.min(converted.length, cue.text.length)
       for (let i = 0; i < len; i++) {

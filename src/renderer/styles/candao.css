@@ -472,10 +472,14 @@ body {
 
 .top-bar > * {
   -webkit-app-region: no-drag;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .top-bar > .top-bar-spacer {
   -webkit-app-region: drag;
+  flex: 1 1 8px;
+  min-width: 8px;
 }
 
 .top-bar-title {
@@ -633,10 +637,10 @@ body {
   transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.28s ease;
   position: relative;
   transform-style: preserve-3d;
-  will-change: transform;
 }
 
 .video-card:hover {
+  will-change: transform;
   transform: perspective(900px) translateY(-8px) scale(1.12) rotateX(var(--tilt-x)) rotateY(var(--tilt-y));
   box-shadow: 0 18px 38px rgba(0, 0, 0, 0.24), 0 0 22px rgba(255, 143, 177, 0.22);
   transition: transform 0.1s ease-out, box-shadow 0.25s ease;
@@ -913,10 +917,14 @@ body {
 
 .detail-topbar > * {
   -webkit-app-region: no-drag;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .detail-topbar > .detail-topbar-spacer {
   -webkit-app-region: drag;
+  flex: 1 1 8px;
+  min-width: 8px;
 }
 
 .detail-back-btn {

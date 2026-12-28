@@ -67,7 +67,7 @@ export default function RankingSettingsPanel({ cfg, status, onChange, onStatusCh
         <label className="form-label">中转服务器地址（国内直连，不走代理）</label>
         <input
           className="form-input"
-          placeholder="http://116.205.114.200:8787"
+          placeholder="http://your-relay-host:8787"
           value={cfg.relayUrl}
           onChange={(e) => onChange({ relayUrl: e.target.value })}
         />

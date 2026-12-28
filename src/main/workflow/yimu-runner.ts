@@ -1,5 +1,5 @@
 import { spawn, execFile, type ChildProcess } from 'child_process'
-import { existsSync, renameSync, statSync, writeFileSync, unlinkSync } from 'fs'
+import { existsSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync, unlinkSync } from 'fs'
 import { dirname, basename, extname, join } from 'path'
 import { tmpdir } from 'os'
 import { getWorkflowGeneralConfig } from './workflow-config'
@@ -63,13 +63,12 @@ export function startYiMuRunner(video: Video, callbacks: YiMuRunCallbacks): Runn
   const vaultRec = getVaultRecord(video.id)
   const vaultSession = vaultRec ? issueVaultStreamForVideo(video.id) : null
   const inputTarget = vaultSession ? vaultSession.videoUrl : video.file_path
-  const outputPath = vaultRec
-    ? join(tmpdir(), `${basename(vaultRec.original_filename, extname(vaultRec.original_filename))}.srt`)
+  const vaultTempDir = vaultRec ? mkdtempSync(join(tmpdir(), 'candao-yimu-')) : null
+  const outputPath = vaultRec && vaultTempDir
+    ? join(vaultTempDir, `${basename(vaultRec.original_filename, extname(vaultRec.original_filename))}.srt`)
     : getExpectedSrtPath(video.file_path)
-  const useTempOutput = existsSync(outputPath)
-  const actualWritePath = useTempOutput
-    ? join(dirname(outputPath), `${basename(outputPath, '.srt')}.yimu.tmp.srt`)
-    : outputPath
+  // P-INV-2: 无论目标 .srt 是否已存在，一律先写入 .yimu.tmp.srt，仅在 code===0 && !aborted && size>0 时原子替换
+  const actualWritePath = join(dirname(outputPath), `${basename(outputPath, '.srt')}.yimu.tmp.srt`)
 
   let child: ChildProcess | null = null
   let aborted = false
@@ -78,21 +77,22 @@ export function startYiMuRunner(video: Video, callbacks: YiMuRunCallbacks): Runn
 
   const promise = new Promise<{ outputPath: string }>((resolve, reject) => {
     if (!existsSync(video.file_path)) {
+      cleanupVaultTempDir()
       reject(new Error(`视频文件不存在: ${video.file_path}`))
       return
     }
     if (!existsSync(pythonExe)) {
+      cleanupVaultTempDir()
       reject(new Error(`未找到 YiMu Python 解释器: ${pythonExe}`))
       return
     }
     if (!existsSync(cliScript)) {
+      cleanupVaultTempDir()
       reject(new Error(`未找到 YiMu CLI 脚本: ${cliScript}`))
       return
     }
 
-    if (useTempOutput) {
-      cleanupTemp()
-    }
+    cleanupTemp()
 
     const contextText = buildVideoContext(video)
     try {
@@ -173,6 +173,7 @@ export function startYiMuRunner(video: Video, callbacks: YiMuRunCallbacks): Runn
 
     child.on('error', (err) => {
       cleanupTemp()
+      cleanupVaultTempDir()
       cleanupCtx()
       reject(new Error(`启动 YiMu 进程失败: ${err.message}`))
     })
@@ -182,31 +183,38 @@ export function startYiMuRunner(video: Video, callbacks: YiMuRunCallbacks): Runn
       cleanupCtx()
       if (aborted) {
         cleanupTemp()
+        cleanupVaultTempDir()
         reject(new Error('ABORTED'))
         return
       }
       if (code === 0 && existsSync(actualWritePath) && statSync(actualWritePath).size > 0) {
-        if (useTempOutput) {
-          try {
-            renameSync(actualWritePath, outputPath)
-          } catch (renameErr: any) {
-            cleanupTemp()
-            reject(new Error(`替换旧字幕文件失败: ${renameErr?.message || renameErr}`))
-            return
-          }
+        try {
+          renameSync(actualWritePath, outputPath)
+        } catch (renameErr: any) {
+          cleanupTemp()
+          cleanupVaultTempDir()
+          reject(new Error(`替换字幕文件失败: ${renameErr?.message || renameErr}`))
+          return
         }
         resolve({ outputPath })
       } else {
         cleanupTemp()
+        cleanupVaultTempDir()
         reject(new Error(lastError || `YiMu 进程异常退出 (code=${code})`))
       }
     })
   })
 
   function cleanupTemp() {
-    if (!useTempOutput) return
     try {
       if (existsSync(actualWritePath)) unlinkSync(actualWritePath)
+    } catch {}
+  }
+
+  function cleanupVaultTempDir() {
+    if (!vaultTempDir) return
+    try {
+      rmSync(vaultTempDir, { recursive: true, force: true })
     } catch {}
   }
 

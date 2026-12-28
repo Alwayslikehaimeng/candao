@@ -12,8 +12,8 @@ import type {
 const execFileAsync = promisify(execFile)
 
 export const DEFAULT_GENERAL_CONFIG: WorkflowGeneralConfig = {
-  yimu_dir: 'A:\\ai\\YiMu-Subtitle-Translator',
-  yimu_python_path: 'A:\\ai\\YiMu-Subtitle-Translator\\.venv\\Scripts\\python.exe',
+  yimu_dir: '',
+  yimu_python_path: '',
   default_check_subtitle: true,
   close_to_tray_when_busy: true,
   enable_xunlei_precheck: true
@@ -43,11 +43,11 @@ export const DEFAULT_YIMU_CONFIG: YiMuConfig = {
   whisper_model: 'large-v2',
   whisper_device: 'cuda',
   whisper_engine: 'whisperjav',
-  whisperjav_exe: 'L:\\WhisperJAV\\repo\\.venv\\Scripts\\whisperjav.exe',
+  whisperjav_exe: '',
   whisperjav_preset: 'ensemble_max',
   whisperjav_use_cache: true,
-  whisperjav_cache_dir: 'L:\\WhisperJAV\\cache',
-  whisperjav_temp_dir: 'L:\\WhisperJAV\\temp',
+  whisperjav_cache_dir: '',
+  whisperjav_temp_dir: '',
   whisper_language: 'ja',
   whisper_vad_filter: true,
   whisper_vad_threshold: 0.35,

@@ -251,6 +251,13 @@ export class VaultStreamServer {
       const startStr = match[1]
       const endStr = match[2]
 
+      // RFC 9110 §14.1.2: "bytes=-" (两侧均空) 或 "bytes=-0" 均属非法/不可满足 Range
+      if ((startStr === '' && endStr === '') || (startStr === '' && Number(endStr) === 0)) {
+        res.writeHead(416, { 'Content-Range': `bytes */${totalSize}` })
+        res.end()
+        return
+      }
+
       if (startStr === '' && endStr !== '') {
         // bytes=-500 (最后 500 字节)
         const suffixLen = Number(endStr)

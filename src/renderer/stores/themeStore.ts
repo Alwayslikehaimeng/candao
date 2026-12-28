@@ -5,11 +5,11 @@ type ThemeMode = 'light' | 'dark' | 'auto'
 interface ThemeStore {
   mode: ThemeMode
   effectiveTheme: 'light' | 'dark'
-  darkStart: number // 0-23
-  darkEnd: number   // 0-23
+  darkStart: number
+  darkEnd: number
   setMode: (mode: ThemeMode) => void
   setDarkTime: (start: number, end: number) => void
-  initTheme: () => Promise<void>
+  initTheme: (batch?: Record<string, string | null>) => Promise<void>
 }
 
 function applyTheme(theme: 'light' | 'dark') {
@@ -18,13 +18,34 @@ function applyTheme(theme: 'light' | 'dark') {
 
 let themeCheckTimer: ReturnType<typeof setInterval> | null = null
 
-function getTimeBasedTheme(start: number, end: number): 'light' | 'dark' {
-  const hour = new Date().getHours()
+export function getTimeBasedTheme(start: number, end: number, hour = new Date().getHours()): 'light' | 'dark' {
   if (start <= end) {
-    return (hour >= start && hour < end) ? 'dark' : 'light'
-  } else {
-    return (hour >= start || hour < end) ? 'dark' : 'light'
+    return hour >= start && hour < end ? 'dark' : 'light'
   }
+  return hour >= start || hour < end ? 'dark' : 'light'
+}
+
+function syncAutoTimer(mode: ThemeMode, get: () => ThemeStore, set: (partial: Partial<ThemeStore>) => void) {
+  if (themeCheckTimer) {
+    clearInterval(themeCheckTimer)
+    themeCheckTimer = null
+  }
+  if (mode !== 'auto') return
+  themeCheckTimer = setInterval(() => {
+    const state = get()
+    if (state.mode !== 'auto') {
+      if (themeCheckTimer) {
+        clearInterval(themeCheckTimer)
+        themeCheckTimer = null
+      }
+      return
+    }
+    const next = getTimeBasedTheme(state.darkStart, state.darkEnd)
+    if (next !== state.effectiveTheme) {
+      set({ effectiveTheme: next })
+      applyTheme(next)
+    }
+  }, 60000)
 }
 
 export const useThemeStore = create<ThemeStore>((set, get) => ({
@@ -34,16 +55,11 @@ export const useThemeStore = create<ThemeStore>((set, get) => ({
   darkEnd: 6,
 
   setMode: (mode: ThemeMode) => {
-    set({ mode })
     const { darkStart, darkEnd } = get()
-    let effective: 'light' | 'dark'
-    if (mode === 'auto') {
-      effective = getTimeBasedTheme(darkStart, darkEnd)
-    } else {
-      effective = mode as 'light' | 'dark'
-    }
-    set({ effectiveTheme: effective })
+    const effective: 'light' | 'dark' = mode === 'auto' ? getTimeBasedTheme(darkStart, darkEnd) : mode
+    set({ mode, effectiveTheme: effective })
     applyTheme(effective)
+    syncAutoTimer(mode, get, set)
     window.api.setSetting('theme_mode', mode)
   },
 
@@ -51,7 +67,6 @@ export const useThemeStore = create<ThemeStore>((set, get) => ({
     set({ darkStart: start, darkEnd: end })
     window.api.setSetting('theme_dark_start', String(start))
     window.api.setSetting('theme_dark_end', String(end))
-    // 如果当前是自动模式，立即应用
     if (get().mode === 'auto') {
       const effective = getTimeBasedTheme(start, end)
       set({ effectiveTheme: effective })
@@ -59,35 +74,17 @@ export const useThemeStore = create<ThemeStore>((set, get) => ({
     }
   },
 
-  initTheme: async () => {
-    const saved = await window.api.getSetting('theme_mode')
-    const savedStart = await window.api.getSetting('theme_dark_start')
-    const savedEnd = await window.api.getSetting('theme_dark_end')
+  initTheme: async (batch) => {
+    const saved = batch ? batch['theme_mode'] : await window.api.getSetting('theme_mode')
+    const savedStart = batch ? batch['theme_dark_start'] : await window.api.getSetting('theme_dark_start')
+    const savedEnd = batch ? batch['theme_dark_end'] : await window.api.getSetting('theme_dark_end')
     const mode = (saved as ThemeMode) || 'light'
-    const darkStart = savedStart ? parseInt(savedStart) : 18
-    const darkEnd = savedEnd ? parseInt(savedEnd) : 6
-    set({ mode, darkStart, darkEnd })
+    const darkStart = savedStart ? parseInt(savedStart, 10) : 18
+    const darkEnd = savedEnd ? parseInt(savedEnd, 10) : 6
+    const effective: 'light' | 'dark' = mode === 'auto' ? getTimeBasedTheme(darkStart, darkEnd) : mode
 
-    let effective: 'light' | 'dark'
-    if (mode === 'auto') {
-      effective = getTimeBasedTheme(darkStart, darkEnd)
-    } else {
-      effective = mode as 'light' | 'dark'
-    }
-    set({ effectiveTheme: effective })
+    set({ mode, darkStart, darkEnd, effectiveTheme: effective })
     applyTheme(effective)
-
-    // 每分钟检查一次定时切换（单例定时器，避免 StrictMode 重复创建）
-    if (themeCheckTimer) clearInterval(themeCheckTimer)
-    themeCheckTimer = setInterval(() => {
-      if (get().mode === 'auto') {
-        const { darkStart: s, darkEnd: e } = get()
-        const newTheme = getTimeBasedTheme(s, e)
-        if (newTheme !== get().effectiveTheme) {
-          set({ effectiveTheme: newTheme })
-          applyTheme(newTheme)
-        }
-      }
-    }, 60000)
+    syncAutoTimer(mode, get, set)
   }
 }))

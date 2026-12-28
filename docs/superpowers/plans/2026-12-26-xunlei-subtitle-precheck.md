@@ -1,4 +1,4 @@
-# 迅雷现成字幕快慢双通道前置检索与 5 层质检实施计划
+﻿# 迅雷现成字幕快慢双通道前置检索与 5 层质检实施计划
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -8,7 +8,7 @@
 
 **Tech Stack:** Electron 32, TypeScript 5, Node.js 24 (`crypto`, `fs/promises`, `TextDecoder`), `axios`, `opencc-js`, `sql.js`, React 18, Zustand, Ant Design 5.
 
-**Spec:** [2026-12-26-xunlei-subtitle-precheck-design.md](file:///a:/ai/candao/docs/superpowers/specs/2026-12-26-xunlei-subtitle-precheck-design.md)
+**Spec:** [2026-12-26-xunlei-subtitle-precheck-design.md](docs/superpowers/specs/2026-12-26-xunlei-subtitle-precheck-design.md)
 
 ## Global Constraints
 

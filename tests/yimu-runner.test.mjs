@@ -69,3 +69,26 @@ test('原子替换：本地已有 .srt 时先写 .yimu.tmp.srt，成功后原子
   assert.equal(readFileSync(srtPath, 'utf-8'), 'NEW_YIMU_SUBTITLE_CONTENT')
   assert.equal(existsSync(tmpSrtPath), false)
 })
+
+test('PBT[P-INV-2]: 首次生成（原本无 .srt）中途崩溃或中止时，绝不在目标路径留下残缺 .srt', async () => {
+  const videoPath = join(tmpDir, 'FRESH-002.mp4')
+  const srtPath = join(tmpDir, 'FRESH-002.srt')
+  const tmpSrtPath = join(tmpDir, 'FRESH-002.yimu.tmp.srt')
+  writeFileSync(videoPath, 'video')
+
+  const modCrash = loadRunnerWithFakeCli(`
+    const fs = require('fs');
+    const idx = process.argv.indexOf('--output');
+    const out = process.argv[idx + 1];
+    fs.writeFileSync(out, 'PARTIAL_BROKEN_SUBTITLE', 'utf-8');
+    process.exit(1);
+  `)
+  await assert.rejects(
+    modCrash.startYiMuRunner(
+      { id: 2, code: 'FRESH-002', title: 't', file_path: videoPath },
+      { onProgress: () => {}, onLog: () => {} }
+    ).promise
+  )
+  assert.equal(existsSync(srtPath), false, '失败时目标路径绝不能出现残缺 .srt')
+  assert.equal(existsSync(tmpSrtPath), false, '临时文件必须已清理')
+})

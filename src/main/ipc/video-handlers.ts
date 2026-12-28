@@ -7,7 +7,7 @@ import {
   createVideo,
   updateVideo,
   deleteVideo,
-  getRandomVideo,
+  deleteVideosBatch,
   getTagsWithCount,
   getCategoryCounts,
   listPlayHistory,
@@ -51,12 +51,26 @@ function loadShuffleBag(): void {
 }
 
 function saveShuffleBag(): void {
-  setSetting(SHUFFLE_KEY, JSON.stringify(shuffleBag))
+  setSetting(SHUFFLE_KEY, JSON.stringify(shuffleBag), false)
+}
+
+/** 规范化随机池筛选指纹：排除不影响候选集的 sortBy/sortOrder 与空值，并按键名排序 */
+export function canonicalFilterKey(filters: VideoFilters = {}): string {
+  const normalized: Record<string, unknown> = {}
+  const keys = Object.keys(filters).sort()
+  for (const k of keys) {
+    if (k === 'sortBy' || k === 'sortOrder') continue
+    const v = (filters as Record<string, unknown>)[k]
+    if (v !== undefined && v !== null && v !== '') {
+      normalized[k] = v
+    }
+  }
+  return JSON.stringify(normalized)
 }
 
 // 从播放池取一个视频：筛选指纹变化或池耗尽时重建池
 export function nextRandomVideo(filters: VideoFilters = {}): Video | null {
-  const key = JSON.stringify(filters)
+  const key = canonicalFilterKey(filters)
   if (shuffleBag.key !== key || shuffleBag.pool.length === 0) {
     const ids = listVideoIds(filters)
     shuffleBag = {
@@ -137,8 +151,22 @@ export function registerVideoHandlers(): void {
     return deleteVideo(id)
   })
 
-  ipcMain.handle('video:random', () => {
-    return getRandomVideo()
+  ipcMain.handle('video:deleteBatch', (_, ids: number[], options?: DeleteVideoOptions) => {
+    const mode = options?.mode || 'db_only'
+    const deletedIds: number[] = []
+    for (const id of ids) {
+      workflowManager.cancelByVideoId(id)
+      const vaultRec = getVaultRecord(id)
+      if (mode === 'delete_files') {
+        const delRes = secureDeleteVideoFiles(id)
+        if (!delRes.success) throw new Error(delRes.error || '彻底删除本地文件失败')
+      } else if (vaultRec) {
+        const decRes = decryptAndRestoreVideo(id, mode === 'decrypt_restore' ? options?.restoreDir : undefined, true)
+        if (!decRes.success) throw new Error(decRes.error || '解密还原文件失败')
+      }
+      deletedIds.push(id)
+    }
+    deleteVideosBatch(deletedIds)
   })
 
   ipcMain.handle('tag:listWithCount', () => {

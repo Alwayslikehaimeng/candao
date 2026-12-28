@@ -1,14 +1,14 @@
-# 喰导 (CanDao) 升级实施计划：彻底移除 Lada 去码代码并无缝对齐新版「喰译」
+﻿# 喰导 (CanDao) 升级实施计划：彻底移除 Lada 去码代码并无缝对齐新版「喰译」
 
-> **执行说明**：本计划已对 `A:\ai\candao\src` 全库做完 100% 引用扫描。目标是**连根删除所有 Lada 视频去码相关文件、类型、数据库字段、IPC 通道与前端 UI**，将原先繁琐的“字幕+去码双步工作流”彻底瘦身为纯粹高效的**「喰译 (WhisperJAV + Sakura-14B) 后台字幕队列」**，同时修复喰导设置面板尚未识别 `whisper_engine: "whisperjav"` 的覆盖隐患。
+> **执行说明**：本计划已对 `src` 全库做完 100% 引用扫描。目标是**连根删除所有 Lada 视频去码相关文件、类型、数据库字段、IPC 通道与前端 UI**，将原先繁琐的“字幕+去码双步工作流”彻底瘦身为纯粹高效的**「喰译 (WhisperJAV + Sakura-14B) 后台字幕队列」**，同时修复喰导设置面板尚未识别 `whisper_engine: "whisperjav"` 的覆盖隐患。
 
 ---
 
 ## 一、全库影响面盘点（共 2 个删除文件 + 15 个精简改造文件）
 
 ### 1. 直接物理删除的文件 (`[DELETE]`)
-- `A:\ai\candao\src\main\workflow\lada-runner.ts`（Lada CLI 子进程调度、进度解析与原片替换逻辑）
-- `A:\ai\candao\src\renderer\components\settings\LadaSettingsPanel.tsx`（设置弹窗中的 Lada 独立设置页）
+- `src\main\workflow\lada-runner.ts`（Lada CLI 子进程调度、进度解析与原片替换逻辑）
+- `src\renderer\components\settings\LadaSettingsPanel.tsx`（设置弹窗中的 Lada 独立设置页）
 
 ### 2. 核心防坑与顺手对齐要点
 1. **SQLite 存量数据库平滑迁移（防 `NOT NULL` 报错与脏任务残留）**：
@@ -17,7 +17,7 @@
      - 清理历史上「仅去码（`run_subtitle = 0`）」的无效残留任务：`DELETE FROM workflow_tasks WHERE run_subtitle = 0`；
      - 尝试执行 `ALTER TABLE workflow_tasks DROP COLUMN run_lada` 与 `DROP COLUMN lada_status`（`sql.js` SQLite 3.35+ 支持 `DROP COLUMN`，外包 `try/catch` 幂等保护）。
 2. **保护新版「喰译」`config.json` 不被喰导旧设置面板覆盖**：
-   - 喰导的 `YiMuSettingsPanel.tsx` 直接读写 `A:\ai\YiMu-Subtitle-Translator\config.json`，但旧代码里 `whisper_engine` 下拉框只有 `auto | cli | py`。必须同步补上 **`whisperjav`（默认首项）** 以及三档预设 `whisperjav_preset`（`ensemble_max` / `anime_single` / `fidelity_single`）与 `whisperjav_use_cache` 开关，并在环境检测条中优先展示 `WhisperJAV 双通引擎: 可用/未找到` 与 `Sakura-14B` 状态。
+   - 喰导的 `YiMuSettingsPanel.tsx` 直接读写 `<YiMu-dir>\config.json`，但旧代码里 `whisper_engine` 下拉框只有 `auto | cli | py`。必须同步补上 **`whisperjav`（默认首项）** 以及三档预设 `whisperjav_preset`（`ensemble_max` / `anime_single` / `fidelity_single`）与 `whisperjav_use_cache` 开关，并在环境检测条中优先展示 `WhisperJAV 双通引擎: 可用/未找到` 与 `Sakura-14B` 状态。
 3. **交互极简化（去掉多余的三选一下拉菜单）**：
    - 移除 Lada 后，详情页（`DetailPage.tsx`）和主页批量工具栏（`HomePage.tsx`）不再需要展开三选一 `Dropdown`（全套 / 仅字幕 / 仅去码），直接变为**一键点击「生成中文字幕（喰译）」**；添加视频弹窗（`AddVideoModal.tsx`）也只保留单一清爽的「自动生成中文字幕（喰译）」复选框。
 
@@ -69,7 +69,7 @@
 - `enqueue(videoIds: number[])` 去掉 `options` 参数；
 - **删除 `skipStep` 方法**（单步字幕任务只需「取消」和「暂停」，不再有“跳过字幕去跑去码”或“跳过去码”的多步概念）；
 - `processLoop()` 彻底删除「阶段 2：Lada 视频去码」整段代码：字幕生成完毕直接将任务进度置为 `100%`、`overall_status: 'done'`、`status_message: '中文字幕生成完成'`，并广播 `workflow:videoUpdated`。
-- （可选加分项）新增轻量方法或在 `workflow-handlers.ts` 提供 `workflow:openInCanYi(videoPath?: string)`：一键拉起 `A:\ai\YiMu-Subtitle-Translator\喰译.exe` 方便手动精修字幕。
+- （可选加分项）新增轻量方法或在 `workflow-handlers.ts` 提供 `workflow:openInCanYi(videoPath?: string)`：一键拉起 `<YiMu-dir>\喰译.exe` 方便手动精修字幕。
 
 #### 7. [MODIFY] `src/main/ipc/workflow-handlers.ts` & `src/main/index.ts`
 - `workflow-handlers.ts`：
@@ -128,9 +128,9 @@
 ## 三、验证与验收计划 (Verification Plan)
 
 1. **全库残留零容忍扫描**：
-   - 运行 `Select-String -Path "A:\ai\candao\src\**\*" -Pattern "lada" -CaseSensitive:$false`，确认除数据库迁移里那两句幂等清理旧表数据的 SQL 字符串外，**全库业务代码与类型中 `lada` 出现次数为 0**。
+   - 运行 `Select-String -Path "src\**\*" -Pattern "lada" -CaseSensitive:$false`，确认除数据库迁移里那两句幂等清理旧表数据的 SQL 字符串外，**全库业务代码与类型中 `lada` 出现次数为 0**。
 2. **TypeScript 类型检查与构建验证**：
-   - 在 `A:\ai\candao` 下运行 `npm run typecheck`（或 `npx tsc --noEmit`）与 `npm run build`（`electron-vite build`），确认主进程、Preload、Renderer 三端 **0 warning / 0 error** 编译通过。
+   - 在 `<repo>` 下运行 `npm run typecheck`（或 `npx tsc --noEmit`）与 `npm run build`（`electron-vite build`），确认主进程、Preload、Renderer 三端 **0 warning / 0 error** 编译通过。
 3. **功能与联动手工验收**：
    - 启动喰导，验证存量 `candao.db` 平滑加载无报错；
    - 打开「设置」确认已无 Lada 页签，「喰译字幕」页签点击「检测环境」能正确绿灯显示 `WhisperJAV 双通引擎: 可用` 与 `sakura-14b-qwen2.5-v1.0:q4km`，保存设置不会冲掉 `whisper_engine: "whisperjav"`；

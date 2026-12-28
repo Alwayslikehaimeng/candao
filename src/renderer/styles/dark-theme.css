@@ -168,6 +168,45 @@
   background: #2D1B4E;
 }
 
+[data-theme="dark"] .top-bar-btn.active {
+  border-color: #9B59B6;
+  color: #E0E0E0;
+  background: #2D1B4E;
+}
+
+[data-theme="dark"] .sort-select {
+  background: #16213E;
+  border-color: #2A3A5C;
+  color: #E0E0E0;
+  color-scheme: dark;
+}
+
+[data-theme="dark"] .sort-select:hover,
+[data-theme="dark"] .sort-select:focus {
+  border-color: #9B59B6;
+}
+
+[data-theme="dark"] .sort-select option {
+  background: #16213E;
+  color: #E0E0E0;
+}
+
+[data-theme="dark"] .batch-bar {
+  background: #16213E;
+  border-bottom-color: #2A3A5C;
+}
+
+[data-theme="dark"] .batch-bar-btn {
+  background: #1E2A4A;
+  border-color: #2A3A5C;
+  color: #E0E0E0;
+}
+
+[data-theme="dark"] .batch-bar-btn:hover {
+  border-color: #9B59B6;
+  color: #B07CC6;
+}
+
 [data-theme="dark"] .skeleton {
   background: linear-gradient(90deg, #1E2A4A 25%, #253555 50%, #1E2A4A 75%);
   background-size: 200% 100%;

@@ -1,5 +1,6 @@
 import { existsSync, readdirSync } from 'fs'
 import { basename, dirname, extname, join } from 'path'
+import { codesMatch, extractExactCode } from '../workflow/subtitle-filter'
 
 // 多级逼真的学习资料子目录池
 const STUDY_SUBDIRS: string[] = [
@@ -136,8 +137,7 @@ export function discoverAssociatedSubtitles(videoFilePath: string, code?: string
   if (!existsSync(dir)) return []
 
   const videoStem = basename(videoFilePath, extname(videoFilePath)).trim().toLowerCase()
-  const normalizedCode = (code || '').trim().toLowerCase()
-  const compactCode = normalizedCode.replace(/[-_\s]/g, '')
+  const targetParsed = extractExactCode(code || '') || extractExactCode(videoStem)
 
   let entries: string[]
   try {
@@ -150,20 +150,24 @@ export function discoverAssociatedSubtitles(videoFilePath: string, code?: string
   for (const name of entries) {
     const ext = extname(name).toLowerCase()
     if (!SUBTITLE_FILE_EXTS.has(ext)) continue
-    const lowerName = name.toLowerCase()
     const stem = basename(name, ext).trim().toLowerCase()
 
     let isMatch = false
-    if (videoStem && (stem === videoStem || stem.startsWith(videoStem))) {
-      isMatch = true
-    } else if (normalizedCode && normalizedCode.length >= 4) {
-      if (lowerName.includes(normalizedCode)) {
+    if (videoStem) {
+      if (stem === videoStem) {
         isMatch = true
-      } else if (compactCode.length >= 5) {
-        const compactStem = stem.replace(/[-_\s]/g, '')
-        if (compactStem.startsWith(compactCode)) {
+      } else if (stem.startsWith(videoStem)) {
+        // 严格词边界：紧跟字符不能是数字或 ASCII 字母，防止 ABC-1.mp4 误吞 ABC-10.srt
+        const nextCh = stem[videoStem.length]
+        if (nextCh && !/[a-z0-9]/i.test(nextCh)) {
           isMatch = true
         }
+      }
+    }
+    if (!isMatch && targetParsed) {
+      const subParsed = extractExactCode(name)
+      if (subParsed && codesMatch(targetParsed, subParsed)) {
+        isMatch = true
       }
     }
 

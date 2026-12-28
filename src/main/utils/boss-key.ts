@@ -14,6 +14,7 @@ export const DEFAULT_BOSS_KEY_CONFIG: BossKeyConfig = {
 
 let currentConfig: BossKeyConfig = { ...DEFAULT_BOSS_KEY_CONFIG }
 let isRegistered = false
+let registeredShortcut: string | null = null
 let hiddenByBossKey = false
 let lastTriggerTime = 0
 let actionRunning = false
@@ -190,22 +191,33 @@ function handleBossKeyTriggered(): void {
   runWindowsBossActions(currentConfig.muteSystem, shouldMinimizeOther)
 }
 
-export function applyBossKeyConfig(config: BossKeyConfig): { registered: boolean; error?: string } {
-  globalShortcut.unregisterAll()
+function unregisterOwnShortcut(): void {
+  if (registeredShortcut) {
+    try {
+      globalShortcut.unregister(registeredShortcut)
+    } catch {}
+    registeredShortcut = null
+  }
   isRegistered = false
+}
+
+export function applyBossKeyConfig(config: BossKeyConfig): { registered: boolean; error?: string } {
+  unregisterOwnShortcut()
   currentConfig = { ...config }
 
-  if (!config.enabled || !config.shortcut.trim()) {
+  const accelerator = config.shortcut.trim()
+  if (!config.enabled || !accelerator) {
     return { registered: false }
   }
 
   try {
-    const ok = globalShortcut.register(config.shortcut.trim(), handleBossKeyTriggered)
+    const ok = globalShortcut.register(accelerator, handleBossKeyTriggered)
     isRegistered = ok
     if (!ok) {
       return { registered: false, error: `快捷键「${config.shortcut}」可能已被其他程序占用` }
     }
-    console.log('[老板键] 已注册全局快捷键:', config.shortcut)
+    registeredShortcut = accelerator
+    console.log('[老板键] 已注册全局快捷键:', accelerator)
     return { registered: true }
   } catch (err: any) {
     return { registered: false, error: `快捷键格式无效: ${err?.message || config.shortcut}` }
@@ -240,14 +252,12 @@ export function saveBossKeyConfig(patch: Partial<BossKeyConfig>): {
 }
 
 export function disposeBossKey(): void {
-  globalShortcut.unregisterAll()
-  isRegistered = false
+  unregisterOwnShortcut()
 }
 
 export function setBossKeySuspended(suspended: boolean): void {
   if (suspended) {
-    globalShortcut.unregisterAll()
-    isRegistered = false
+    unregisterOwnShortcut()
   } else {
     applyBossKeyConfig(currentConfig)
   }

@@ -4,7 +4,9 @@ import { VideoCameraOutlined, EyeOutlined, EyeInvisibleOutlined } from '@ant-des
 import { useThemeStore } from '../stores/themeStore'
 import { useBgStore, type WallpaperItem } from '../stores/bgStore'
 import { useImmersiveStore } from '../stores/immersiveStore'
+import { useVideoStore } from '../stores/videoStore'
 import { GRID_COLUMN_OPTIONS, useLayoutStore, type GridColumnOption } from '../stores/layoutStore'
+import { keyEventToAccelerator, toFileUrl } from '../utils/format'
 import YiMuSettingsPanel from './settings/YiMuSettingsPanel'
 import PaceSettingsPanel from './settings/PaceSettingsPanel'
 import RankingSettingsPanel from './settings/RankingSettingsPanel'
@@ -25,47 +27,6 @@ import type {
 } from '../../shared/types'
 
 const BOSS_KEY_PRESETS = ['Alt+Q', 'Alt+W', 'Control+Shift+H', 'F9']
-
-function keyEventToAccelerator(e: KeyboardEvent): string | null {
-  const parts: string[] = []
-  if (e.ctrlKey) parts.push('Control')
-  if (e.altKey) parts.push('Alt')
-  if (e.shiftKey) parts.push('Shift')
-  if (e.metaKey) parts.push('Super')
-
-  const code = e.code
-  if (['ControlLeft', 'ControlRight', 'AltLeft', 'AltRight', 'ShiftLeft', 'ShiftRight', 'MetaLeft', 'MetaRight'].includes(code)) {
-    return null
-  }
-
-  let mainKey = ''
-  if (/^Key[A-Z]$/.test(code)) {
-    mainKey = code.slice(3)
-  } else if (/^Digit[0-9]$/.test(code)) {
-    mainKey = code.slice(5)
-  } else if (/^F([1-9]|1[0-2])$/.test(code)) {
-    mainKey = code
-  } else if (code === 'Space') {
-    mainKey = 'Space'
-  } else if (code === 'Backquote') {
-    mainKey = '`'
-  } else if (code === 'Minus') {
-    mainKey = '-'
-  } else if (code === 'Equal') {
-    mainKey = '='
-  } else if (['Tab', 'Backspace', 'Delete', 'Insert', 'Home', 'End', 'PageUp', 'PageDown'].includes(code)) {
-    mainKey = code
-  } else if (code.startsWith('Arrow')) {
-    mainKey = code.replace('Arrow', '')
-  } else {
-    return null
-  }
-
-  if (parts.length === 0 && !/^F([1-9]|1[0-2])$/.test(mainKey)) {
-    return null
-  }
-  return [...parts, mainKey].join('+')
-}
 
 interface Props {
   open: boolean
@@ -1099,6 +1060,7 @@ export default function SettingsModal({ open, onClose }: Props) {
             <VaultSettingsPanel
               config={vaultCfg}
               onChange={setVaultCfg}
+              onLibraryChanged={() => useVideoStore.getState().refreshVideos()}
             />
           )}
 

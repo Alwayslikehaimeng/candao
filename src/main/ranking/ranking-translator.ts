@@ -1,5 +1,4 @@
-import axios from 'axios'
-import * as OpenCC from 'opencc-js'
+import { httpGetBuffer, httpPostJson, type HttpRequestOptions } from '../utils/http'
 import {
   getApiBase,
   getApiKey,
@@ -9,15 +8,21 @@ import {
   getAiUseProxy
 } from '../utils/ai-translate'
 import { getActiveProxy } from '../utils/proxy'
+import { containsJapaneseKana, isUsableTitleTranslation } from './title-translation-quality'
 import {
   saveRankingTranslations,
   type MissingTranslations,
   type TranslationKind
 } from '../database/ranking-db'
 
-const jpToCn = OpenCC.Converter({ from: 'jp', to: 'cn' })
-const HIRAGANA_KATAKANA_RE = /[\u3040-\u309F\u30A0-\u30FF\uFF66-\uFF9F]/
-
+let jpToCnCache: ((s: string) => string) | null = null
+async function getJpToCn(): Promise<(s: string) => string> {
+  if (!jpToCnCache) {
+    const OpenCC = await import('opencc-js')
+    jpToCnCache = OpenCC.Converter({ from: 'jp', to: 'cn' })
+  }
+  return jpToCnCache
+}
 type NotifyCallback = () => void
 
 interface PendingItem {
@@ -47,26 +52,33 @@ class RankingTranslator {
   enqueueMissing(missing: MissingTranslations): void {
     if (this.stopped) return
 
-    // 1. 纯汉字（不含假名）的演员名直接用 OpenCC 日文汉字转简体，瞬间落库不耗模型
-    const instantEntries: { kind: TranslationKind; sourceText: string; zhText: string }[] = []
+    // 1. 纯汉字（不含假名）的演员名异步懒加载 OpenCC 日文汉字转简体（冷启动零字典内存占用）
+    const pureKanjiActresses: string[] = []
     const remainingActresses: string[] = []
     for (const name of missing.actresses) {
       if (!name) continue
-      if (!HIRAGANA_KATAKANA_RE.test(name)) {
-        const simplified = jpToCn(name).trim()
-        if (simplified) {
-          instantEntries.push({ kind: 'actress', sourceText: name, zhText: simplified })
-          continue
-        }
+      if (!containsJapaneseKana(name)) {
+        pureKanjiActresses.push(name)
+      } else {
+        remainingActresses.push(name)
       }
-      remainingActresses.push(name)
     }
 
-    if (instantEntries.length > 0) {
-      try {
-        saveRankingTranslations(instantEntries)
-        this.onTranslated?.()
-      } catch {}
+    if (pureKanjiActresses.length > 0) {
+      getJpToCn()
+        .then((conv) => {
+          if (this.stopped) return
+          const entries: { kind: TranslationKind; sourceText: string; zhText: string }[] = []
+          for (const name of pureKanjiActresses) {
+            const simplified = conv(name).trim()
+            if (simplified) entries.push({ kind: 'actress', sourceText: name, zhText: simplified })
+          }
+          if (entries.length > 0) {
+            saveRankingTranslations(entries)
+            this.onTranslated?.()
+          }
+        })
+        .catch(() => {})
     }
 
     const pushItem = (kind: TranslationKind, sourceText: string) => {
@@ -96,7 +108,7 @@ class RankingTranslator {
     if (isLocalEndpoint(base)) {
       try {
         const origin = new URL(base).origin
-        const res = await axios.get(`${origin}/api/tags`, { timeout: 1500, proxy: false })
+        const res = await httpGetBuffer(`${origin}/api/tags`, { timeoutMs: 1500, proxy: false })
         return res.status >= 200 && res.status < 300
       } catch {
         return false
@@ -111,20 +123,17 @@ class RankingTranslator {
     const key = getApiKey()
     const isLocal = isLocalEndpoint(base)
 
-    const config: Record<string, any> = {
-      timeout: isLocal ? 45000 : 30000,
+    const config: HttpRequestOptions = {
+      timeoutMs: isLocal ? 45000 : 30000,
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${key || 'ollama'}`
-      }
+      },
+      proxy: false
     }
     if (!isLocal && getAiUseProxy()) {
       const proxy = getActiveProxy()
-      if (proxy && proxy.protocol !== 'socks5') {
-        config.proxy = { protocol: proxy.protocol, host: proxy.host, port: proxy.port }
-      }
-    } else {
-      config.proxy = false
+      if (proxy) config.proxy = proxy
     }
 
     const messages = [
@@ -136,7 +145,7 @@ class RankingTranslator {
     try {
       const u = new URL(base)
       if (isLocal && u.port === '11434') {
-        const res = await axios.post(
+        const res = await httpPostJson(
           `${u.origin}/api/chat`,
           {
             model,
@@ -156,7 +165,7 @@ class RankingTranslator {
       // 回退到 /chat/completions
     }
 
-    const res = await axios.post(
+    const res = await httpPostJson(
       `${base}/chat/completions`,
       {
         model,
@@ -216,7 +225,13 @@ class RankingTranslator {
         const key = `${item.kind}:${item.sourceText}`
         try {
           const zh = await this.translateOne(item)
-          if (zh) {
+          if (zh && item.kind === 'title' && !isUsableTitleTranslation(zh)) {
+            console.warn(
+              '[榜单翻译] 丢弃不合格的本地模型标题译文:',
+              JSON.stringify({ sourceText: item.sourceText, zhText: zh })
+            )
+            this.failedKeys.add(key)
+          } else if (zh) {
             pendingSave.push({ kind: item.kind, sourceText: item.sourceText, zhText: zh })
             batchCount++
           } else {

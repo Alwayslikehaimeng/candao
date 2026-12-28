@@ -1,10 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
-import { Dropdown, message } from 'antd'
+import React, { useEffect, useRef, useState } from 'react'
+import { message } from 'antd'
 import {
-  PlayCircleOutlined,
   MoreOutlined,
-  DeleteOutlined,
-  EditOutlined,
   VideoCameraOutlined,
   ThunderboltOutlined,
   PauseCircleOutlined,
@@ -12,8 +9,8 @@ import {
   ClockCircleOutlined
 } from '@ant-design/icons'
 import StarRating from './StarRating'
-import DeleteVideoModal from './DeleteVideoModal'
 import { useWorkflowStore, selectActiveTaskForVideo } from '../stores/workflowStore'
+import { toFileUrl } from '../utils/format'
 import type { Video, PreviewSpriteInfo } from '../../shared/types'
 
 function formatScrubTime(seconds: number): string {
@@ -25,22 +22,32 @@ function formatScrubTime(seconds: number): string {
   return h > 0 ? `${h}:${pad(m)}:${pad(sec)}` : `${pad(m)}:${pad(sec)}`
 }
 
-function toFileUrl(filePath: string): string {
-  const normalized = filePath.replace(/\\/g, '/')
-  return `file:///${encodeURI(normalized.replace(/^\/+/, ''))}`
+function formatCardDuration(seconds: number | null): string | null {
+  if (!seconds) return null
+  const h = Math.floor(seconds / 3600)
+  const m = Math.floor((seconds % 3600) / 60)
+  return h > 0 ? `${h}h${m}m` : `${m}m`
 }
+
+const CATEGORY_LABELS: Record<string, string> = { av: 'AV', fc2: 'FC2', other: '其他' }
 
 interface Props {
   video: Video
   onViewDetail: (video: Video) => void
-  onRefresh: () => void
+  onOpenContextMenu?: (video: Video, x: number, y: number) => void
   selectable?: boolean
   selected?: boolean
   onToggleSelect?: (id: number) => void
-  showPlayCount?: boolean
 }
 
-export default function VideoCard({ video, onViewDetail, onRefresh, selectable, selected, onToggleSelect }: Props) {
+const VideoCard = React.memo(function VideoCard({
+  video,
+  onViewDetail,
+  onOpenContextMenu,
+  selectable,
+  selected,
+  onToggleSelect
+}: Props) {
   const clickTimer = useRef<number | null>(null)
   const cardRef = useRef<HTMLDivElement>(null)
   const titleRef = useRef<HTMLDivElement>(null)
@@ -52,22 +59,16 @@ export default function VideoCard({ video, onViewDetail, onRefresh, selectable, 
   const posterHoveredRef = useRef(false)
   const scrubActiveRef = useRef(false)
   const lastMousePosRef = useRef<{ x: number; y: number } | null>(null)
+  const pendingRatioRef = useRef(0)
   const [scrubActive, setScrubActive] = useState(false)
   const [scrubLoading, setScrubLoading] = useState(false)
   const [spriteInfo, setSpriteInfo] = useState<PreviewSpriteInfo | null>(null)
-  const [deleteModalOpen, setDeleteModalOpen] = useState(false)
   const [scrubRatio, setScrubRatio] = useState(0)
 
   useEffect(() => {
     return () => {
-      if (clickTimer.current) {
-        clearTimeout(clickTimer.current)
-        clickTimer.current = null
-      }
-      if (scrubTimerRef.current) {
-        clearTimeout(scrubTimerRef.current)
-        scrubTimerRef.current = null
-      }
+      if (clickTimer.current) clearTimeout(clickTimer.current)
+      if (scrubTimerRef.current) clearTimeout(scrubTimerRef.current)
     }
   }, [])
 
@@ -82,7 +83,7 @@ export default function VideoCard({ video, onViewDetail, onRefresh, selectable, 
     }
     clickTimer.current = window.setTimeout(() => {
       onViewDetail(video)
-    }, 250)
+    }, 180)
   }
 
   const handleDoubleClick = () => {
@@ -96,18 +97,11 @@ export default function VideoCard({ video, onViewDetail, onRefresh, selectable, 
     })
   }
 
-  const handleDelete = (e?: React.MouseEvent) => {
-    e?.stopPropagation()
-    setDeleteModalOpen(true)
-  }
-
-  const categoryLabels: Record<string, string> = { av: 'AV', fc2: 'FC2', other: '其他' }
-
-  const formatDuration = (seconds: number | null) => {
-    if (!seconds) return null
-    const h = Math.floor(seconds / 3600)
-    const m = Math.floor((seconds % 3600) / 60)
-    return h > 0 ? `${h}h${m}m` : `${m}m`
+  const handleContextMenu = (e: React.MouseEvent) => {
+    if (selectable || !onOpenContextMenu) return
+    e.preventDefault()
+    e.stopPropagation()
+    onOpenContextMenu(video, e.clientX, e.clientY)
   }
 
   const handleMouseEnter = () => {
@@ -144,6 +138,7 @@ export default function VideoCard({ video, onViewDetail, onRefresh, selectable, 
     scrubTimerRef.current = window.setTimeout(async () => {
       if (!posterHoveredRef.current) return
       scrubActiveRef.current = true
+      setScrubRatio(pendingRatioRef.current)
       setScrubActive(true)
       if (spriteInfo?.exists && spriteInfo.path) return
       setScrubLoading(true)
@@ -159,7 +154,7 @@ export default function VideoCard({ video, onViewDetail, onRefresh, selectable, 
         if (!posterHoveredRef.current) return
         setSpriteInfo(generated)
       } catch {
-        // 静默忽略，保持原封面
+        // 静默忽略
       } finally {
         if (posterHoveredRef.current) setScrubLoading(false)
       }
@@ -172,7 +167,7 @@ export default function VideoCard({ video, onViewDetail, onRefresh, selectable, 
     lastMousePosRef.current = { x: e.clientX, y: e.clientY }
     const rect = e.currentTarget.getBoundingClientRect()
     if (rect.width > 0) {
-      setScrubRatio(Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)))
+      pendingRatioRef.current = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
     }
     scheduleScrubActivate()
   }
@@ -181,9 +176,13 @@ export default function VideoCard({ video, onViewDetail, onRefresh, selectable, 
     if (!posterHoveredRef.current) return
     const rect = e.currentTarget.getBoundingClientRect()
     if (rect.width > 0) {
-      setScrubRatio(Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)))
+      const nextRatio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
+      pendingRatioRef.current = nextRatio
+      // 仅在雪碧图已激活时更新 React 状态，避免悬停 0.7s 前每像素无效重渲染
+      if (scrubActiveRef.current) {
+        setScrubRatio(nextRatio)
+      }
     }
-    // 尚未激活预览前，鼠标移动（超过 3px 防抖容差）则重新计时 0.7 秒静止
     if (!scrubActiveRef.current) {
       const prev = lastMousePosRef.current
       if (!prev || Math.hypot(e.clientX - prev.x, e.clientY - prev.y) > 3) {
@@ -214,35 +213,34 @@ export default function VideoCard({ video, onViewDetail, onRefresh, selectable, 
     ? effectiveDuration * (0.05 + (frameCount > 1 ? frameIndex / (frameCount - 1) : 0.5) * 0.9)
     : 0
 
+  const posterSrc = toFileUrl(video.cover_path) || toFileUrl(video.sample_images?.[0]?.local_path)
+
   return (
     <div
       ref={cardRef}
       className={`video-card ${selected ? 'video-card-selected' : ''}`}
       onClick={handleClick}
       onDoubleClick={handleDoubleClick}
+      onContextMenu={handleContextMenu}
       onMouseEnter={handleMouseEnter}
       onMouseMove={handleMouseMove}
       onMouseLeave={handleMouseLeave}
     >
       <div className="video-card-glare" />
-      {/* 选择框 */}
       {selectable && (
         <div className="video-card-checkbox" onClick={(e) => { e.stopPropagation(); onToggleSelect?.(video.id) }}>
           <input type="checkbox" checked={selected} readOnly />
         </div>
       )}
 
-      {/* 海报 */}
       <div
         className={`video-card-poster ${spriteReady ? 'scrubbing' : ''}`}
         onMouseEnter={handlePosterMouseEnter}
         onMouseMove={handlePosterMouseMove}
         onMouseLeave={handlePosterMouseLeave}
       >
-        {video.cover_path ? (
-          <img src={`file://${video.cover_path}`} alt={video.title || video.code} loading="lazy" />
-        ) : video.sample_images && video.sample_images.length > 0 ? (
-          <img src={`file://${video.sample_images[0].local_path}`} alt={video.title || video.code} loading="lazy" />
+        {posterSrc ? (
+          <img src={posterSrc} alt={video.title || video.code} loading="lazy" decoding="async" />
         ) : (
           <div style={{
             position: 'absolute', inset: 0,
@@ -253,7 +251,6 @@ export default function VideoCard({ video, onViewDetail, onRefresh, selectable, 
           </div>
         )}
 
-        {/* 悬停搓澡预览雪碧图层 */}
         {spriteReady && spriteInfo?.path && (
           <>
             <div
@@ -282,9 +279,8 @@ export default function VideoCard({ video, onViewDetail, onRefresh, selectable, 
           <div className="video-card-scrub-loading">预览生成中...</div>
         )}
 
-        <div className="video-card-badge">{categoryLabels[video.category]}</div>
+        <div className="video-card-badge">{CATEGORY_LABELS[video.category]}</div>
 
-        {/* 极简动态加工角标：仅在排队中 / 加工中 / 暂停 / 失败时显示，完成后自动消失 */}
         {activeTask && (
           <div
             style={{
@@ -323,14 +319,17 @@ export default function VideoCard({ video, onViewDetail, onRefresh, selectable, 
         <div className="video-card-poster-overlay">
           <button
             className="video-card-play-btn"
-            onClick={(e) => { e.stopPropagation(); window.api.play(video.file_path) }}
+            onClick={(e) => {
+              e.stopPropagation()
+              window.api.play(video.file_path).catch((err: any) => message.error(err?.message || '播放失败'))
+            }}
+            onDoubleClick={(e) => e.stopPropagation()}
           >
             ▶
           </button>
         </div>
       </div>
 
-      {/* 信息 */}
       <div className="video-card-info">
         <div className="video-card-title-wrap">
           <div className="video-card-title" ref={titleRef}>{video.title || video.code}</div>
@@ -346,61 +345,34 @@ export default function VideoCard({ video, onViewDetail, onRefresh, selectable, 
           {video.duration && (
             <span className="video-card-meta-item">
               <ClockCircleOutlined style={{ fontSize: 11 }} />
-              <span>{formatDuration(video.duration)}</span>
+              <span>{formatCardDuration(video.duration)}</span>
             </span>
           )}
           {(video.play_count || 0) > 0 && (
-            <span
-              className="video-card-playcount-num"
-              title={`已观看 ${video.play_count} 次`}
-            >
+            <span className="video-card-playcount-num" title={`已观看 ${video.play_count} 次`}>
               {video.play_count}
             </span>
           )}
         </div>
       </div>
 
-      {/* 右键菜单 */}
-      {!selectable && (
-        <Dropdown
-          menu={{
-            items: [
-              { key: 'play', label: '播放', icon: <PlayCircleOutlined /> },
-              { key: 'edit', label: '编辑', icon: <EditOutlined /> },
-              { type: 'divider' },
-              { key: 'delete', label: '删除', icon: <DeleteOutlined />, danger: true }
-            ],
-            onClick: ({ key, domEvent }) => {
-              domEvent.stopPropagation()
-              if (key === 'play') window.api.play(video.file_path).catch((err: any) => message.error(err?.message || '播放失败'))
-              if (key === 'edit') onViewDetail(video)
-              if (key === 'delete') handleDelete()
-            }
+      {!selectable && onOpenContextMenu && (
+        <MoreOutlined
+          onClick={(e) => {
+            e.stopPropagation()
+            onOpenContextMenu(video, e.clientX, e.clientY)
           }}
-          trigger={['contextMenu']}
-        >
-          <MoreOutlined
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              position: 'absolute', top: 8, right: 8,
-              color: 'rgba(255,255,255,0.7)', fontSize: 16,
-              cursor: 'pointer', zIndex: 10, opacity: 0,
-              transition: 'opacity 0.2s'
-            }}
-            className="video-card-more"
-          />
-        </Dropdown>
+          style={{
+            position: 'absolute', top: 8, right: 8,
+            color: 'rgba(255,255,255,0.85)', fontSize: 16,
+            cursor: 'pointer', zIndex: 10, opacity: 0,
+            transition: 'opacity 0.2s'
+          }}
+          className="video-card-more"
+        />
       )}
-
-      <DeleteVideoModal
-        video={video}
-        open={deleteModalOpen}
-        onCancel={() => setDeleteModalOpen(false)}
-        onDeleted={() => {
-          setDeleteModalOpen(false)
-          onRefresh()
-        }}
-      />
     </div>
   )
-}
+})
+
+export default VideoCard

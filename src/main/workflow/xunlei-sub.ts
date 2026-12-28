@@ -1,10 +1,11 @@
-import axios from 'axios'
-import { existsSync, renameSync, statSync, unlinkSync, writeFileSync } from 'fs'
+import { httpGetBuffer } from '../utils/http'
+import { existsSync, mkdtempSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'fs'
 import { basename, dirname, extname, join } from 'path'
 import { tmpdir } from 'os'
 import {
   attachAndEncryptSubtitle,
   computeVaultVideoXunleiCid,
+  ensureVaultStreamStarted,
   getVaultRecord,
   issueVaultStreamForVideo
 } from '../vault/vault-manager'
@@ -64,10 +65,9 @@ export async function httpGetWithDirectFallback(
   timeoutMs: number,
   signal?: AbortSignal
 ): Promise<Buffer> {
-  const baseConfig = {
-    responseType: 'arraybuffer' as const,
-    timeout: timeoutMs,
-    maxContentLength: MAX_SUBTITLE_BYTES,
+  const baseOpts = {
+    timeoutMs,
+    maxBytes: MAX_SUBTITLE_BYTES,
     signal,
     headers: {
       'User-Agent': UA,
@@ -77,21 +77,14 @@ export async function httpGetWithDirectFallback(
   }
 
   try {
-    const resp = await axios.get(url, { ...baseConfig, proxy: false })
-    return Buffer.from(resp.data)
+    const resp = await httpGetBuffer(url, { ...baseOpts, proxy: false })
+    return resp.data
   } catch (directErr: any) {
     if (isAbortError(directErr, signal)) throw directErr
     const proxy = await resolveEffectiveProxy()
-    if (!proxy || proxy.protocol === 'socks5') throw directErr
-    const resp = await axios.get(url, {
-      ...baseConfig,
-      proxy: {
-        protocol: proxy.protocol,
-        host: proxy.host,
-        port: proxy.port
-      }
-    })
-    return Buffer.from(resp.data)
+    if (!proxy) throw directErr
+    const resp = await httpGetBuffer(url, { ...baseOpts, proxy })
+    return resp.data
   }
 }
 
@@ -146,6 +139,9 @@ export async function runXunleiSubtitlePrecheck(
   const queryName = parsedCode ? parsedCode.raw : cleanNameForSearch(video.code || filename)
 
   // 并行计算 60KB 抽样 CID 与物理精确浮点时长（加密视频自动内存解密采样并通过本地流探测）
+  if (vaultRec && video.id) {
+    await ensureVaultStreamStarted().catch(() => {})
+  }
   const probeTarget =
     vaultRec && video.id
       ? issueVaultStreamForVideo(video.id)?.videoUrl || video.file_path
@@ -287,19 +283,18 @@ export async function runXunleiSubtitlePrecheck(
   passed.sort((a, b) => b.score - a.score)
   const winner = passed[0]
 
-  // 已加密视频：先写到临时目录，再直接加密伪装并登记进保险库
+  // 已加密视频：写入独立临时目录（C-INV-2 防并发同名冲突），再加密伪装并登记进保险库
   if (vaultRec && video.id) {
     const stem = basename(vaultRec.original_filename, extname(vaultRec.original_filename))
-    const tmpSubPath = join(tmpdir(), `${stem}.srt`)
+    const subTempDir = mkdtempSync(join(tmpdir(), 'candao-sub-'))
+    const tmpSubPath = join(subTempDir, `${stem}.srt`)
     try {
       writeFileSync(tmpSubPath, winner.srtContent, 'utf-8')
       if (signal?.aborted) {
-        try { unlinkSync(tmpSubPath) } catch {}
         return { hit: false, reason: '已取消' }
       }
       const attached = attachAndEncryptSubtitle(video.id, tmpSubPath)
       if (!attached) {
-        try { unlinkSync(tmpSubPath) } catch {}
         return { hit: false, reason: '加密字幕入库失败' }
       }
       const tags: string[] = [
@@ -314,7 +309,7 @@ export async function runXunleiSubtitlePrecheck(
       onLog?.(`[迅雷预检] ${video.code} 命中并已加密关联字幕: ${summary}`)
       return {
         hit: true,
-        outputPath: tmpSubPath,
+        outputPath: vaultRec.original_filename,
         matchType: winner.item.matchType,
         durDiffSec: winner.durDiffSec,
         cueCount: winner.cueCount,
@@ -323,8 +318,9 @@ export async function runXunleiSubtitlePrecheck(
         summary
       }
     } catch (err: any) {
-      try { unlinkSync(tmpSubPath) } catch {}
       return { hit: false, reason: `写入加密字幕失败: ${err?.message || err}` }
+    } finally {
+      try { rmSync(subTempDir, { recursive: true, force: true }) } catch {}
     }
   }
 

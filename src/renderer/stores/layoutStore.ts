@@ -1,4 +1,3 @@
-import { useEffect, useState } from 'react'
 import { create } from 'zustand'
 
 export type GridColumnOption = 0 | 2 | 3 | 4 | 5 | 6
@@ -30,23 +29,27 @@ function loadLayout(): PersistedLayout {
         fullscreenColumns: valid.has(parsed.fullscreenColumns) ? parsed.fullscreenColumns : 0
       }
     }
-  } catch {
-    // ignore storage errors
-  }
+  } catch {}
   return { windowColumns: 0, fullscreenColumns: 0 }
 }
 
 function saveLayout(state: PersistedLayout) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state))
-  } catch {
-    // ignore storage errors
-  }
+  } catch {}
+}
+
+function detectWideViewport(): boolean {
+  if (typeof window === 'undefined') return false
+  if (document.fullscreenElement) return true
+  const availW = window.screen?.availWidth || window.innerWidth
+  return window.innerWidth >= availW - 40
 }
 
 interface LayoutState {
   windowColumns: GridColumnOption
   fullscreenColumns: GridColumnOption
+  isWide: boolean
   setWindowColumns: (cols: GridColumnOption) => void
   setFullscreenColumns: (cols: GridColumnOption) => void
 }
@@ -56,6 +59,7 @@ const initial = loadLayout()
 export const useLayoutStore = create<LayoutState>((set, get) => ({
   windowColumns: initial.windowColumns,
   fullscreenColumns: initial.fullscreenColumns,
+  isWide: detectWideViewport(),
   setWindowColumns: (cols) => {
     set({ windowColumns: cols })
     saveLayout({ windowColumns: cols, fullscreenColumns: get().fullscreenColumns })
@@ -66,26 +70,29 @@ export const useLayoutStore = create<LayoutState>((set, get) => ({
   }
 }))
 
-function detectWideViewport(): boolean {
-  if (typeof window === 'undefined') return false
-  if (document.fullscreenElement) return true
-  const availW = window.screen?.availWidth || window.innerWidth
-  return window.innerWidth >= availW - 40
+// 全局单例 resize/fullscreenchange 监听，彻底避免 HomePage 与 VideoGrid 重复绑定
+if (typeof window !== 'undefined') {
+  let timer: number | null = null
+  const update = () => {
+    const next = detectWideViewport()
+    if (useLayoutStore.getState().isWide !== next) {
+      useLayoutStore.setState({ isWide: next })
+    }
+  }
+  const onResize = () => {
+    if (timer !== null) window.clearTimeout(timer)
+    timer = window.setTimeout(update, 80)
+  }
+  window.addEventListener('resize', onResize, { passive: true })
+  document.addEventListener('fullscreenchange', update)
 }
 
 export function useEffectiveGridColumns() {
-  const { windowColumns, fullscreenColumns, setWindowColumns, setFullscreenColumns } = useLayoutStore()
-  const [isWide, setIsWide] = useState<boolean>(detectWideViewport)
-
-  useEffect(() => {
-    const onResize = () => setIsWide(detectWideViewport())
-    window.addEventListener('resize', onResize)
-    document.addEventListener('fullscreenchange', onResize)
-    return () => {
-      window.removeEventListener('resize', onResize)
-      document.removeEventListener('fullscreenchange', onResize)
-    }
-  }, [])
+  const windowColumns = useLayoutStore((s) => s.windowColumns)
+  const fullscreenColumns = useLayoutStore((s) => s.fullscreenColumns)
+  const isWide = useLayoutStore((s) => s.isWide)
+  const setWindowColumns = useLayoutStore((s) => s.setWindowColumns)
+  const setFullscreenColumns = useLayoutStore((s) => s.setFullscreenColumns)
 
   const activeColumns = isWide ? fullscreenColumns : windowColumns
   const setCurrentColumns = (cols: GridColumnOption) => {

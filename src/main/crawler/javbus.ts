@@ -1,20 +1,17 @@
-import axios from 'axios'
 import * as cheerio from 'cheerio'
+import { httpGetText, type HttpProxyOption, type HttpRequestOptions } from '../utils/http'
 import { resolveEffectiveProxy } from '../utils/proxy'
 import type { CrawlResult, ProxyConfig } from '../../shared/types'
 
-function makeConfig(proxy?: { protocol: string; host: string; port: number }) {
-  const config: any = {
+function makeConfig(proxy?: HttpProxyOption): HttpRequestOptions {
+  return {
     headers: {
       'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
       'Accept-Language': 'zh-CN,zh;q=0.9,ja;q=0.8'
     },
-    timeout: 30000
+    timeoutMs: 30000,
+    proxy: proxy || false
   }
-  if (proxy && proxy.protocol !== 'socks5') {
-    config.proxy = { protocol: proxy.protocol, host: proxy.host, port: proxy.port }
-  }
-  return config
 }
 
 /**
@@ -29,7 +26,7 @@ export async function fetchJavbus(code: string, userProxy?: ProxyConfig): Promis
 
   let detailHtml: string
   try {
-    const res = await axios.get(detailUrl, config)
+    const res = await httpGetText(detailUrl, config)
     detailHtml = res.data
   } catch (e: any) {
     throw new Error(`JavBus 访问失败: ${e.message} (可能需要代理)`)

@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+import { Suspense, lazy, useState, useEffect, useRef } from 'react'
 import { message } from 'antd'
 import {
   AppstoreOutlined,
@@ -22,16 +22,18 @@ import { useImmersiveStore } from './stores/immersiveStore'
 import { useWorkflowStore } from './stores/workflowStore'
 import { useImmersive } from './hooks/useImmersive'
 import BackgroundLayer from './components/BackgroundLayer'
+import { SidebarIcon } from './components/SidebarIcons'
 import HomePage from './pages/HomePage'
-import DetailPage from './pages/DetailPage'
-import TagWallPage from './pages/TagWallPage'
-import TagDetailPage from './pages/TagDetailPage'
-import WorkflowPage from './pages/WorkflowPage'
-import HistoryPage from './pages/HistoryPage'
-import RankingPage from './pages/RankingPage'
-import AddVideoModal from './components/AddVideoModal'
-import SettingsModal from './components/SettingsModal'
 import type { Video } from '../shared/types'
+
+const DetailPage = lazy(() => import('./pages/DetailPage'))
+const TagWallPage = lazy(() => import('./pages/TagWallPage'))
+const TagDetailPage = lazy(() => import('./pages/TagDetailPage'))
+const WorkflowPage = lazy(() => import('./pages/WorkflowPage'))
+const HistoryPage = lazy(() => import('./pages/HistoryPage'))
+const RankingPage = lazy(() => import('./pages/RankingPage'))
+const AddVideoModal = lazy(() => import('./components/AddVideoModal'))
+const SettingsModal = lazy(() => import('./components/SettingsModal'))
 
 const RESOURCE_LINKS = [
   { label: 'FANZA', url: 'https://video.dmm.co.jp/av/', icon: new URL('./assets/favicons/fanza.ico', import.meta.url).href },
@@ -47,17 +49,22 @@ export default function App() {
   const [detailReturnPage, setDetailReturnPage] = useState<'home' | 'tagdetail' | 'workflow' | 'history' | 'ranking'>('home')
   const [selectedVideoId, setSelectedVideoId] = useState<number | null>(null)
   const [selectedTag, setSelectedTag] = useState<string | null>(null)
-  const { filters, setFilters, refreshVideos } = useVideoStore()
-  const { initTheme, effectiveTheme } = useThemeStore()
-  const { init: initBg, mode: bgMode } = useBgStore()
-  const { init: initImmersive, level, sidebarHover } = useImmersiveStore()
-  const { init: initWorkflow, tasks: workflowTasks } = useWorkflowStore()
+  const filters = useVideoStore((s) => s.filters)
+  const setFilters = useVideoStore((s) => s.setFilters)
+  const refreshVideos = useVideoStore((s) => s.refreshVideos)
+  const initTheme = useThemeStore((s) => s.initTheme)
+  const effectiveTheme = useThemeStore((s) => s.effectiveTheme)
+  const initBg = useBgStore((s) => s.init)
+  const bgMode = useBgStore((s) => s.mode)
+  const initImmersive = useImmersiveStore((s) => s.init)
+  const level = useImmersiveStore((s) => s.level)
+  const sidebarHover = useImmersiveStore((s) => s.sidebarHover)
+  const initWorkflow = useWorkflowStore((s) => s.init)
+  const activeWorkflowCount = useWorkflowStore(
+    (s) => s.tasks.filter((t) => t.overall_status === 'running' || t.overall_status === 'queued' || t.overall_status === 'paused').length
+  )
 
   useImmersive()
-
-  const activeWorkflowCount = workflowTasks.filter(
-    (t) => t.overall_status === 'running' || t.overall_status === 'queued' || t.overall_status === 'paused'
-  ).length
 
   const [showAdd, setShowAdd] = useState(false)
   const [addInitialCode, setAddInitialCode] = useState<string | undefined>(undefined)
@@ -123,15 +130,38 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    initTheme()
-    initBg()
-    initImmersive()
+    const bootKeys = [
+      'theme_mode', 'theme_dark_start', 'theme_dark_end',
+      'bg_mode', 'bg_images', 'bg_videos', 'bg_current_image_id', 'bg_current_video_id',
+      'bg_blur', 'bg_brightness', 'bg_saturation', 'bg_rotation_enabled', 'bg_rotation_interval',
+      'immersive_enabled'
+    ]
+    window.api.getSettingsBatch(bootKeys)
+      .then((batch) => {
+        initTheme(batch)
+        initBg(batch)
+        initImmersive(batch)
+      })
+      .catch(() => {
+        initTheme()
+        initBg()
+        initImmersive()
+      })
     initWorkflow()
     loadCategoryCounts()
+    let refreshTimer: number | null = null
     const unsubVideo = window.api.onWorkflowVideoUpdated(() => {
-      refreshVideos()
+      if (refreshTimer !== null) window.clearTimeout(refreshTimer)
+      refreshTimer = window.setTimeout(() => {
+        refreshTimer = null
+        refreshVideos()
+        loadCategoryCounts()
+      }, 250)
     })
-    return () => unsubVideo()
+    return () => {
+      if (refreshTimer !== null) window.clearTimeout(refreshTimer)
+      unsubVideo()
+    }
   }, [])
 
   const loadCategoryCounts = async () => {
@@ -144,7 +174,10 @@ export default function App() {
   }
 
   const handleViewDetail = (video: Video) => {
-    setDetailReturnPage(currentPage === 'tagdetail' ? 'tagdetail' : 'home')
+    if (currentPage !== 'detail') {
+      const returnable = currentPage === 'tagwall' ? 'home' : currentPage
+      setDetailReturnPage(returnable)
+    }
     setSelectedVideoId(video.id)
     setCurrentPage('detail')
   }
@@ -152,7 +185,9 @@ export default function App() {
   const handleBackFromDetail = () => {
     setSelectedVideoId(null)
     setCurrentPage(detailReturnPage)
-    refreshVideos()
+    if (detailReturnPage !== 'home') {
+      refreshVideos()
+    }
     loadCategoryCounts()
   }
 
@@ -193,10 +228,10 @@ export default function App() {
   }, [isWallpaper, effectiveTheme])
 
   const categories = [
-    { key: undefined, label: '全部视频', icon: <AppstoreOutlined />, count: categoryCounts.all ?? 0 },
-    { key: 'av' as const, label: 'AV', icon: <PlaySquareOutlined />, count: categoryCounts.av ?? 0 },
-    { key: 'fc2' as const, label: 'FC2', icon: <VideoCameraOutlined />, count: categoryCounts.fc2 ?? 0 },
-    { key: 'other' as const, label: '其他', icon: <FolderOutlined />, count: categoryCounts.other ?? 0 },
+    { key: undefined, label: '全部视频', icon: <SidebarIcon name="all" fallback={<AppstoreOutlined />} />, count: categoryCounts.all ?? 0 },
+    { key: 'av' as const, label: 'AV', icon: <SidebarIcon name="av" fallback={<PlaySquareOutlined />} size="1.28em" />, count: categoryCounts.av ?? 0 },
+    { key: 'fc2' as const, label: 'FC2', icon: <SidebarIcon name="fc2" fallback={<VideoCameraOutlined />} size="1.3em" />, count: categoryCounts.fc2 ?? 0 },
+    { key: 'other' as const, label: '其他', icon: <SidebarIcon name="other" fallback={<FolderOutlined />} />, count: categoryCounts.other ?? 0 },
   ]
 
   return (
@@ -248,7 +283,7 @@ export default function App() {
                 onClick={() => setCurrentPage('tagwall')}
                 title={sidebarCollapsed ? '标签' : undefined}
               >
-                <span className="sidebar-item-icon"><TagOutlined /></span>
+                <span className="sidebar-item-icon"><SidebarIcon name="tag" fallback={<TagOutlined />} /></span>
                 {!sidebarCollapsed && <span className="sidebar-item-label">标签</span>}
               </div>
               <div
@@ -256,7 +291,7 @@ export default function App() {
                 onClick={() => setCurrentPage('history')}
                 title={sidebarCollapsed ? '观看记录' : undefined}
               >
-                <span className="sidebar-item-icon"><HistoryOutlined /></span>
+                <span className="sidebar-item-icon"><SidebarIcon name="history" fallback={<HistoryOutlined />} /></span>
                 {!sidebarCollapsed && <span className="sidebar-item-label">观看记录</span>}
               </div>
               <div
@@ -264,7 +299,7 @@ export default function App() {
                 onClick={() => setCurrentPage('ranking')}
                 title={sidebarCollapsed ? 'FANZA 榜单' : undefined}
               >
-                <span className="sidebar-item-icon"><FireOutlined /></span>
+                <span className="sidebar-item-icon"><SidebarIcon name="ranking" fallback={<FireOutlined />} /></span>
                 {!sidebarCollapsed && <span className="sidebar-item-label">榜单</span>}
               </div>
             </div>
@@ -277,7 +312,7 @@ export default function App() {
                 onClick={() => setCurrentPage('workflow')}
                 title={sidebarCollapsed ? '加工队列' : undefined}
               >
-                <span className="sidebar-item-icon"><ThunderboltOutlined /></span>
+                <span className="sidebar-item-icon"><SidebarIcon name="workflow" fallback={<ThunderboltOutlined />} /></span>
                 {!sidebarCollapsed && <span className="sidebar-item-label">加工队列</span>}
                 {!sidebarCollapsed && activeWorkflowCount > 0 && (
                   <span className="sidebar-item-count" style={{ color: 'var(--candao-pink)', fontWeight: 700 }}>
@@ -286,11 +321,11 @@ export default function App() {
                 )}
               </div>
               <div className="sidebar-item" onClick={handleRandomPlay} title={sidebarCollapsed ? '随机播放' : undefined}>
-                <span className="sidebar-item-icon"><SwapOutlined /></span>
+                <span className="sidebar-item-icon"><SidebarIcon name="random" fallback={<SwapOutlined />} /></span>
                 {!sidebarCollapsed && <span className="sidebar-item-label">随机播放</span>}
               </div>
               <div className="sidebar-item" onClick={() => setShowSettings(true)} title={sidebarCollapsed ? '设置' : undefined}>
-                <span className="sidebar-item-icon"><SettingOutlined /></span>
+                <span className="sidebar-item-icon"><SidebarIcon name="settings" fallback={<SettingOutlined />} /></span>
                 {!sidebarCollapsed && <span className="sidebar-item-label">设置</span>}
               </div>
             </div>
@@ -315,7 +350,7 @@ export default function App() {
               onClick={() => setLinksManualOpen(!linksExpanded)}
               title={linksExpanded ? '收起资源站' : '展开资源站'}
             >
-              <span className="sidebar-item-icon"><GlobalOutlined /></span>
+              <span className="sidebar-item-icon"><SidebarIcon name="links" fallback={<GlobalOutlined />} /></span>
               {!sidebarCollapsed && (
                 <>
                   <span className="sidebar-item-label">资源站</span>
@@ -357,7 +392,7 @@ export default function App() {
             }}
             title={sidebarCollapsed ? '添加视频' : undefined}
           >
-            <span>＋</span>
+            <SidebarIcon name="add" fallback={<span>＋</span>} size="1.15em" />
             {!sidebarCollapsed && <span>添加视频</span>}
           </button>
         </aside>
@@ -365,59 +400,69 @@ export default function App() {
         {/* 主内容区 */}
         <main className={`main-content ${level >= 2 ? 'immersive-l2' : ''} ${level >= 3 ? 'immersive-l3' : ''}`}>
           {currentPage === 'home' && <HomePage onViewDetail={handleViewDetail} onCountsChange={loadCategoryCounts} />}
-          {currentPage === 'detail' && selectedVideoId && (
-            <DetailPage videoId={selectedVideoId} onBack={handleBackFromDetail} />
-          )}
-          {currentPage === 'tagwall' && <TagWallPage onSelectTag={handleSelectTag} />}
-          {currentPage === 'tagdetail' && selectedTag && (
-            <TagDetailPage tag={selectedTag} onBack={handleBackToTagWall} onViewDetail={handleViewDetail} />
-          )}
-          {currentPage === 'history' && (
-            <HistoryPage
-              onOpenVideo={(vid) => {
-                setDetailReturnPage('history')
-                setSelectedVideoId(vid)
-                setCurrentPage('detail')
-              }}
-            />
-          )}
-          {currentPage === 'workflow' && (
-            <WorkflowPage
-              onOpenVideo={(vid) => {
-                setDetailReturnPage('workflow')
-                setSelectedVideoId(vid)
-                setCurrentPage('detail')
-              }}
-            />
-          )}
-          {currentPage === 'ranking' && (
-            <RankingPage
-              onOpenVideo={(vid) => {
-                setDetailReturnPage('ranking')
-                setSelectedVideoId(vid)
-                setCurrentPage('detail')
-              }}
-              onAddToLibrary={(code, url) => {
-                setAddInitialCode(code)
-                setAddInitialUrl(url)
-                setShowAdd(true)
-              }}
-            />
-          )}
+          <Suspense fallback={null}>
+            {currentPage === 'detail' && selectedVideoId && (
+              <DetailPage videoId={selectedVideoId} onBack={handleBackFromDetail} />
+            )}
+            {currentPage === 'tagwall' && <TagWallPage onSelectTag={handleSelectTag} />}
+            {currentPage === 'tagdetail' && selectedTag && (
+              <TagDetailPage tag={selectedTag} onBack={handleBackToTagWall} onViewDetail={handleViewDetail} />
+            )}
+            {currentPage === 'history' && (
+              <HistoryPage
+                onOpenVideo={(vid) => {
+                  setDetailReturnPage('history')
+                  setSelectedVideoId(vid)
+                  setCurrentPage('detail')
+                }}
+              />
+            )}
+            {currentPage === 'workflow' && (
+              <WorkflowPage
+                onOpenVideo={(vid) => {
+                  setDetailReturnPage('workflow')
+                  setSelectedVideoId(vid)
+                  setCurrentPage('detail')
+                }}
+              />
+            )}
+            {currentPage === 'ranking' && (
+              <RankingPage
+                onOpenVideo={(vid) => {
+                  setDetailReturnPage('ranking')
+                  setSelectedVideoId(vid)
+                  setCurrentPage('detail')
+                }}
+                onAddToLibrary={(code, url) => {
+                  setAddInitialCode(code)
+                  setAddInitialUrl(url)
+                  setShowAdd(true)
+                }}
+              />
+            )}
+          </Suspense>
         </main>
 
-        <AddVideoModal
-          open={showAdd}
-          initialCode={addInitialCode}
-          initialUrl={addInitialUrl}
-          onClose={() => {
-            setShowAdd(false)
-            setAddInitialCode(undefined)
-            setAddInitialUrl(undefined)
-          }}
-          onRefresh={() => { refreshVideos(); loadCategoryCounts() }}
-        />
-        <SettingsModal open={showSettings} onClose={() => setShowSettings(false)} />
+        {showAdd && (
+          <Suspense fallback={null}>
+            <AddVideoModal
+              open={showAdd}
+              initialCode={addInitialCode}
+              initialUrl={addInitialUrl}
+              onClose={() => {
+                setShowAdd(false)
+                setAddInitialCode(undefined)
+                setAddInitialUrl(undefined)
+              }}
+              onRefresh={() => { refreshVideos(); loadCategoryCounts() }}
+            />
+          </Suspense>
+        )}
+        {showSettings && (
+          <Suspense fallback={null}>
+            <SettingsModal open={showSettings} onClose={() => setShowSettings(false)} />
+          </Suspense>
+        )}
       </div>
     </>
   )

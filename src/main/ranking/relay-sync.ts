@@ -1,4 +1,4 @@
-import axios from 'axios'
+import { httpGetBuffer, httpGetJson } from '../utils/http'
 import { createHash } from 'crypto'
 import { gunzipSync } from 'zlib'
 import { getRankingConfig, getPersistedRankingState, updatePersistedRankingState } from './ranking-config'
@@ -27,6 +27,7 @@ export interface RelaySyncResult {
   addedSnapshots?: number
   upsertedWorks?: number
   addedTranslations?: number
+  removedBadTranslations?: number
   message: string
 }
 
@@ -48,9 +49,9 @@ export async function syncFromRelayServer(force = false): Promise<RelaySyncResul
 
   try {
     // 1. 拉取 manifest.json（直连，proxy: false）
-    const manifestRes = await axios.get<RelayManifest>(`${baseUrl}/manifest.json`, {
+    const manifestRes = await httpGetJson<RelayManifest>(`${baseUrl}/manifest.json`, {
       headers,
-      timeout: 15000,
+      timeoutMs: 15000,
       proxy: false
     })
 
@@ -80,14 +81,13 @@ export async function syncFromRelayServer(force = false): Promise<RelaySyncResul
 
     // 2. 下载 latest.json.gz
     const filePath = manifest.file.startsWith('/') ? manifest.file : `/${manifest.file}`
-    const gzRes = await axios.get<ArrayBuffer>(`${baseUrl}${filePath}`, {
+    const gzRes = await httpGetBuffer(`${baseUrl}${filePath}`, {
       headers,
-      responseType: 'arraybuffer',
-      timeout: 60000,
+      timeoutMs: 60000,
       proxy: false
     })
 
-    const buf = Buffer.from(gzRes.data)
+    const buf = gzRes.data
 
     // 3. 校验 sha256
     const actualSha = createHash('sha256').update(buf).digest('hex')
@@ -104,7 +104,7 @@ export async function syncFromRelayServer(force = false): Promise<RelaySyncResul
 
     // 5. 合并入库
     const merged = mergeRelayPackage(pkg)
-    const msg = `同步成功：新增 ${merged.addedSnapshots} 期（跳过 ${merged.skippedSnapshots} 期），更新 ${merged.upsertedWorks} 部作品`
+    const msg = `同步成功：新增 ${merged.addedSnapshots} 期（跳过 ${merged.skippedSnapshots} 期），更新 ${merged.upsertedWorks} 部作品，清理坏译文 ${merged.removedBadTranslations} 行`
     updatePersistedRankingState({
       lastSyncAt: nowIso,
       lastSyncOk: true,
@@ -120,6 +120,7 @@ export async function syncFromRelayServer(force = false): Promise<RelaySyncResul
       addedSnapshots: merged.addedSnapshots,
       upsertedWorks: merged.upsertedWorks,
       addedTranslations: merged.addedTranslations,
+      removedBadTranslations: merged.removedBadTranslations,
       message: msg
     }
   } catch (err: any) {

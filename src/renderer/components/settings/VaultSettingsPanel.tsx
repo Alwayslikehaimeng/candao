@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Modal, Progress, message } from 'antd'
+import { Modal, message } from 'antd'
 import {
   LockOutlined,
   UnlockOutlined,
@@ -279,7 +279,9 @@ export default function VaultSettingsPanel({ config, onChange, onLibraryChanged 
               {progress.done + progress.failed} / {progress.total}
             </span>
           </div>
-          <Progress percent={percent} size="small" strokeColor="#ff8fb1" showInfo={false} />
+          <div style={{ height: 6, borderRadius: 999, background: 'rgba(255,143,177,0.18)', overflow: 'hidden' }}>
+            <div style={{ width: `${percent}%`, height: '100%', background: '#ff8fb1', transition: 'width 0.2s ease' }} />
+          </div>
         </div>
       )}
 

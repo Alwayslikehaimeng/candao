@@ -1,41 +1,28 @@
-import axios from 'axios'
 import * as cheerio from 'cheerio'
+import { httpGetBuffer } from '../utils/http'
+import { resolveEffectiveProxy } from '../utils/proxy'
 import type { CrawlResult, ProxyConfig } from '../../shared/types'
 
-let iconv: any = null
-async function getIconv() {
-  if (!iconv) {
-    try { iconv = await import('iconv-lite') } catch { iconv = null }
-  }
-  return iconv
-}
-
 /**
- * 抓取 Caribbeancom 详情页（纯原文数据，翻译由统一管线处理）
+ * 抓取 Caribbeancom 详情页（原生 TextDecoder('euc-jp') 零依赖无损解码）
  */
-export async function fetchCaribbeancom(code: string, proxy?: ProxyConfig): Promise<CrawlResult> {
+export async function fetchCaribbeancom(code: string, userProxy?: ProxyConfig): Promise<CrawlResult> {
   console.log('[Caribbeancom] 抓取:', code)
-
-  const config: any = {
-    headers: {
-      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
-      'Accept-Language': 'ja-JP,ja;q=0.9',
-      Referer: 'https://www.caribbeancom.com/'
-    },
-    timeout: 30000,
-    responseType: 'arraybuffer'
-  }
-  if (proxy?.enabled && proxy.protocol !== 'socks5') {
-    config.proxy = { protocol: proxy.protocol, host: proxy.host, port: proxy.port }
-  }
-
+  const proxy = await resolveEffectiveProxy(userProxy)
   const pageUrl = `https://www.caribbeancom.com/moviepages/${code}/index.html`
 
   let html: string
   try {
-    const res = await axios.get(pageUrl, config)
-    const ic = await getIconv()
-    html = ic ? ic.decode(Buffer.from(res.data), 'euc-jp') : Buffer.from(res.data).toString('utf-8')
+    const res = await httpGetBuffer(pageUrl, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
+        'Accept-Language': 'ja-JP,ja;q=0.9',
+        Referer: 'https://www.caribbeancom.com/'
+      },
+      timeoutMs: 30000,
+      proxy: proxy || false
+    })
+    html = new TextDecoder('euc-jp').decode(res.data)
   } catch (e: any) {
     throw new Error(`Caribbeancom 访问失败: ${e.message}`)
   }

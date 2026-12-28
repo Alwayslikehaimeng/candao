@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, randomBytes, createHash } from 'crypto'
-import { openSync, readSync, writeSync, closeSync, statSync, readFileSync, writeFileSync } from 'fs'
+import { openSync, readSync, writeSync, fsyncSync, closeSync, statSync, readFileSync, writeFileSync, renameSync, unlinkSync, existsSync } from 'fs'
 
 // 默认头尾各加密 8MB（足以完全破坏 MP4 ftyp/moov 与 MKV EBML 头部/尾部索引）
 export const DEFAULT_CHUNK_SIZE = 8 * 1024 * 1024
@@ -168,6 +168,56 @@ export function transformVideoInPlace(
 }
 
 /**
+ * 跨盘安全流式加/解密：逐块读取源文件并实时变换写入目标 .part 临时文件，
+ * fsync 刷盘后原子 rename 为目标路径；任何异常绝不触碰源文件。
+ */
+export function transformVideoToFile(
+  srcPath: string,
+  destPath: string,
+  key: Buffer,
+  iv: Buffer,
+  layout: VideoCryptoLayout
+): { fileSize: number } {
+  const st = statSync(srcPath)
+  const fileSize = st.size
+  const partPath = `${destPath}.part.${process.pid}`
+  const ioChunk = 1024 * 1024
+  const buf = Buffer.allocUnsafe(ioChunk)
+
+  let srcFd: number | null = null
+  let dstFd: number | null = null
+  try {
+    srcFd = openSync(srcPath, 'r')
+    dstFd = openSync(partPath, 'w')
+    let offset = 0
+    while (offset < fileSize) {
+      const toRead = Math.min(ioChunk, fileSize - offset)
+      const bytesRead = readSync(srcFd, buf, 0, toRead, offset)
+      if (bytesRead <= 0) break
+      const slice = buf.subarray(0, bytesRead)
+      const transformed = transformVideoSlice(slice, offset, key, iv, layout)
+      let written = 0
+      while (written < bytesRead) {
+        written += writeSync(dstFd, transformed, written, bytesRead - written)
+      }
+      offset += bytesRead
+    }
+    fsyncSync(dstFd)
+    closeSync(dstFd)
+    dstFd = null
+    closeSync(srcFd)
+    srcFd = null
+    renameSync(partPath, destPath)
+    return { fileSize }
+  } catch (err) {
+    if (dstFd !== null) try { closeSync(dstFd) } catch {}
+    if (srcFd !== null) try { closeSync(srcFd) } catch {}
+    try { if (existsSync(partPath)) unlinkSync(partPath) } catch {}
+    throw err
+  }
+}
+
+/**
  * 全量原地加/解密小型文件（如字幕 .srt / .ass）
  */
 export function transformSmallFileInPlace(filePath: string, key: Buffer, iv: Buffer): number {
@@ -188,6 +238,8 @@ export function decryptSmallFileToBuffer(filePath: string, key: Buffer, iv: Buff
 /**
  * AES-256-GCM 加密/解密 JSON 恢复清单（带完整认证标签，防止篡改或损坏）
  */
+const MANIFEST_MAGIC = Buffer.from('CDV1', 'ascii')
+
 export function encryptManifestJson(payload: unknown, key: Buffer): Buffer {
   const iv = randomBytes(12)
   const cipher = createCipheriv('aes-256-gcm', key, iv)
@@ -195,12 +247,12 @@ export function encryptManifestJson(payload: unknown, key: Buffer): Buffer {
   const encrypted = Buffer.concat([cipher.update(plain), cipher.final()])
   const tag = cipher.getAuthTag()
   // 格式: [4B magic "CDV1"][12B iv][16B authTag][ciphertext...]
-  return Buffer.concat([Buffer.from('CDV1', 'ascii'), iv, tag, encrypted])
+  return Buffer.concat([MANIFEST_MAGIC, iv, tag, encrypted])
 }
 
 export function decryptManifestJson<T = any>(blob: Buffer, key: Buffer): T | null {
   try {
-    if (blob.length < 32 || blob.subarray(0, 4).toString('ascii') !== 'CDV1') {
+    if (blob.length < 32 || !blob.subarray(0, 4).equals(MANIFEST_MAGIC)) {
       return null
     }
     const iv = blob.subarray(4, 16)

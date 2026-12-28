@@ -45,6 +45,8 @@ class RankingManager {
   private lastLiveError: string | null = null
   private stopped = false
 
+  private initDelayTimer: NodeJS.Timeout | null = null
+
   init(): void {
     this.stopped = false
     rankingTranslator.setOnTranslated(() => this.broadcastUpdate())
@@ -56,21 +58,30 @@ class RankingManager {
       relayUrl: cfg.relayUrl
     })
 
-    if (cfg.relaySyncEnabled) {
-      // 应用打开时立刻同步一次，之后每 6 小时同步一次
-      this.triggerRelaySync(false).catch(() => {})
-      this.scheduleRelaySync()
-    }
-
-    if (cfg.localCrawlEnabled) {
-      // 应用启动后立刻抓一期，之后每 10 分钟在 :01/:11/:21... 抓一期
-      this.triggerLocalCrawl().catch(() => {})
-      this.scheduleNextLocalCrawl()
+    // 延后 5 秒启动首次后台同步与抓取，避免冷启动期间与首屏渲染抢占主线程与磁盘 I/O
+    if ((cfg.relaySyncEnabled && cfg.relayUrl.trim()) || cfg.localCrawlEnabled) {
+      this.initDelayTimer = setTimeout(() => {
+        this.initDelayTimer = null
+        if (this.stopped) return
+        const latest = getRankingConfig()
+        if (latest.relaySyncEnabled && latest.relayUrl.trim()) {
+          this.triggerRelaySync(false).catch(() => {})
+          this.scheduleRelaySync()
+        }
+        if (latest.localCrawlEnabled) {
+          this.triggerLocalCrawl().catch(() => {})
+          this.scheduleNextLocalCrawl()
+        }
+      }, 5000)
     }
   }
 
   shutdown(): void {
     this.stopped = true
+    if (this.initDelayTimer) {
+      clearTimeout(this.initDelayTimer)
+      this.initDelayTimer = null
+    }
     if (this.crawlTimer) {
       clearTimeout(this.crawlTimer)
       this.crawlTimer = null

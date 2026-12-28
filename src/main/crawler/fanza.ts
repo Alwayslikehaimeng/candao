@@ -1,22 +1,19 @@
-import axios from 'axios'
 import * as cheerio from 'cheerio'
+import { httpGetText, type HttpProxyOption, type HttpRequestOptions } from '../utils/http'
 import { resolveEffectiveProxy } from '../utils/proxy'
 import { isAdOrCampaignTag } from './tag-dict'
 import type { CrawlResult, ProxyConfig } from '../../shared/types'
 
-function makeConfig(proxy?: { protocol: string; host: string; port: number }) {
-  const config: any = {
+function makeConfig(proxy?: HttpProxyOption): HttpRequestOptions {
+  return {
     headers: {
       'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
       'Accept-Language': 'ja-JP,ja;q=0.9',
       Cookie: 'age_check_done=1'
     },
-    timeout: 30000
+    timeoutMs: 30000,
+    proxy: proxy || false
   }
-  if (proxy && proxy.protocol !== 'socks5') {
-    config.proxy = { protocol: proxy.protocol, host: proxy.host, port: proxy.port }
-  }
-  return config
 }
 
 /** 校验搜索结果链接的 cid 是否与目标番号匹配，避免抓到广告位/合集版 */
@@ -52,7 +49,7 @@ export async function fetchFanza(code: string, userProxy?: ProxyConfig): Promise
   const searchUrl = `https://www.dmm.co.jp/mono/dvd/-/search/=/searchstr=${encodeURIComponent(code)}/`
   let searchHtml = ''
   try {
-    const res = await axios.get(searchUrl, config)
+    const res = await httpGetText(searchUrl, config)
     searchHtml = res.data
   } catch (e: any) {
     throw new Error(`FANZA 搜索失败: ${e.message}`)
@@ -93,7 +90,7 @@ export async function fetchFanza(code: string, userProxy?: ProxyConfig): Promise
 
   let detailHtml: string
   try {
-    const res = await axios.get(detailUrl, config)
+    const res = await httpGetText(detailUrl, config)
     detailHtml = res.data
   } catch (e: any) {
     throw new Error(`FANZA 详情页失败: ${e.message}`)

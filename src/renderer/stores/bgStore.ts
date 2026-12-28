@@ -67,7 +67,7 @@ interface BgState {
   getNextMediaItem: () => MediaItem | null
   getNextNextMediaItem: () => MediaItem | null
 
-  init: () => Promise<void>
+  init: (batch?: Record<string, string | null>) => Promise<void>
 }
 
 function genId() {
@@ -294,24 +294,25 @@ export const useBgStore = create<BgState>((set, get) => ({
     return null
   },
 
-  init: async () => {
-    const mode = (await window.api.getSetting('bg_mode') as BgMode) || 'none'
-    const blur = parseInt(await window.api.getSetting('bg_blur') || '40')
-    const brightness = parseInt(await window.api.getSetting('bg_brightness') || '35')
-    const saturation = parseInt(await window.api.getSetting('bg_saturation') || '110')
-    const rotationEnabled = (await window.api.getSetting('bg_rotation_enabled')) === 'true'
-    const rotationInterval = parseInt(await window.api.getSetting('bg_rotation_interval') || '300')
-    const savedImageId = await window.api.getSetting('bg_current_image_id') || null
-    const savedVideoId = await window.api.getSetting('bg_current_video_id') || null
+  init: async (batch) => {
+    const read = async (k: string) => (batch ? batch[k] ?? null : await window.api.getSetting(k))
+    const mode = ((await read('bg_mode')) as BgMode) || 'none'
+    const blur = parseInt((await read('bg_blur')) || '40', 10)
+    const brightness = parseInt((await read('bg_brightness')) || '35', 10)
+    const saturation = parseInt((await read('bg_saturation')) || '110', 10)
+    const rotationEnabled = (await read('bg_rotation_enabled')) === 'true'
+    const rotationInterval = parseInt((await read('bg_rotation_interval')) || '300', 10)
+    const savedImageId = (await read('bg_current_image_id')) || null
+    const savedVideoId = (await read('bg_current_video_id')) || null
 
     let imageWallpapers: WallpaperItem[] = []
     let videoWallpapers: WallpaperItem[] = []
     try {
-      const si = await window.api.getSetting('bg_images')
+      const si = await read('bg_images')
       if (si) imageWallpapers = JSON.parse(si)
     } catch {}
     try {
-      const sv = await window.api.getSetting('bg_videos')
+      const sv = await read('bg_videos')
       if (sv) videoWallpapers = JSON.parse(sv)
     } catch {}
 

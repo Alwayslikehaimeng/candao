@@ -21,11 +21,17 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 18
+          node-version: 20
           cache: npm
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Run tests
+        run: npm test
 
       - name: Build (CI check)
         run: npm run ci
@@ -36,12 +42,15 @@ jobs:
       - name: Get version from tag
         id: version
         shell: bash
-        run: echo "VERSION=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          echo "TAG=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "VER=${TAG#v}" >> "$GITHUB_OUTPUT"
 
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
         with:
-          name: CanDao-${{ steps.version.outputs.VERSION }}-win-x64
+          name: CanDao-${{ steps.version.outputs.VER }}-win-x64
           path: release/*.exe
           if-no-files-found: error
 
@@ -52,14 +61,17 @@ jobs:
           name: CanDao ${{ github.ref_name }}
           draft: false
           prerelease: false
-          files: release/*.exe
+          files: |
+            release/CanDao-${{ steps.version.outputs.VER }}-win-x64.exe
+            release/CanDao-${{ steps.version.outputs.VER }}-win-x64.exe.blockmap
+            release/latest.yml
           body: |
             ## CanDao ${{ github.ref_name }}
 
             ### 安装说明
-            下载 `CanDao Setup ${{ steps.version.outputs.VERSION }}.exe`，双击运行安装程序。
+            下载 `CanDao-${{ steps.version.outputs.VER }}-win-x64.exe`，双击运行安装程序。
 
             ### 更新内容
-            - 详见 [CHANGELOG](./CHANGELOG.md)
+            - 详见 [CHANGELOG.md](./CHANGELOG.md)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

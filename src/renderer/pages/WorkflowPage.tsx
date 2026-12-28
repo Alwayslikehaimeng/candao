@@ -11,6 +11,7 @@ import {
   CheckCircleOutlined,
   StopOutlined
 } from '@ant-design/icons'
+import { toFileUrl } from '../utils/format'
 import { useWorkflowStore } from '../stores/workflowStore'
 import type { WorkflowTask } from '../../shared/types'
 
@@ -148,7 +149,7 @@ export default function WorkflowPage({ onOpenVideo }: Props) {
             <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
               {runningTask.cover_path && (
                 <img
-                  src={`file://${runningTask.cover_path}`}
+                  src={toFileUrl(runningTask.cover_path)}
                   alt=""
                   style={{ width: 64, height: 42, objectFit: 'cover', borderRadius: 6, flexShrink: 0, cursor: 'pointer' }}
                   onClick={() => onOpenVideo(runningTask.video_id)}

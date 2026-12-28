@@ -1,7 +1,7 @@
 import { spawn, execFile, type ChildProcess } from 'child_process'
 import { existsSync } from 'fs'
 import { join } from 'path'
-import axios from 'axios'
+import { httpGetBuffer, httpPostJson } from './http'
 
 // 默认空闲 60 秒后自动卸载显存并关闭由本程序拉起的 Ollama
 const DEFAULT_IDLE_MS = 60_000
@@ -39,7 +39,7 @@ function getOllamaOrigin(apiBase: string): string {
 /** 探测本地 Ollama 是否已在线 */
 async function pingOllama(origin: string, timeoutMs = 1500): Promise<boolean> {
   try {
-    const res = await axios.get(`${origin}/api/tags`, { timeout: timeoutMs, proxy: false })
+    const res = await httpGetBuffer(`${origin}/api/tags`, { timeoutMs, proxy: false })
     return res.status >= 200 && res.status < 300
   } catch {
     return false
@@ -66,10 +66,10 @@ function resolveOllamaExecutable(): string {
 async function unloadModel(origin: string, model: string): Promise<void> {
   if (!model) return
   try {
-    await axios.post(
+    await httpPostJson(
       `${origin}/api/generate`,
       { model, keep_alive: 0, prompt: '' },
-      { timeout: 5000, proxy: false }
+      { timeoutMs: 5000, proxy: false }
     )
     console.log('[Ollama] 已发送模型显存卸载指令:', model)
   } catch {

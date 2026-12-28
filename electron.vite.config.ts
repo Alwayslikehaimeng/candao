@@ -1,6 +1,6 @@
-import { realpathSync } from 'fs'
+import { copyFileSync, existsSync, mkdirSync, realpathSync } from 'fs'
 import { resolve } from 'path'
-import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
+import { defineConfig } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 import type { Plugin } from 'vite'
 
@@ -39,18 +39,47 @@ function normalizeWinDrivePlugin(): Plugin {
   }
 }
 
+/** 仅复制唯一必需的 sql-wasm.wasm (~660KB) 与 sql-wasm.js (~47KB) 至 out/main/，彻底告别 19.1MB 整包 node_modules/sql.js */
+function copySqlWasmPlugin(): Plugin {
+  return {
+    name: 'copy-sql-wasm',
+    closeBundle() {
+      const outDir = resolve(canonicalRoot, 'out/main')
+      mkdirSync(outDir, { recursive: true })
+      for (const file of ['sql-wasm.wasm', 'sql-wasm.js']) {
+        const src = resolve(canonicalRoot, 'node_modules/sql.js/dist', file)
+        if (existsSync(src)) {
+          copyFileSync(src, resolve(outDir, file))
+        }
+      }
+    }
+  }
+}
+
 export default defineConfig({
   main: {
-    plugins: [normalizeWinDrivePlugin(), externalizeDepsPlugin()],
+    plugins: [normalizeWinDrivePlugin(), copySqlWasmPlugin()],
     resolve: {
       alias: {
         '@main': resolve(canonicalRoot, 'src/main'),
         '@shared': resolve(canonicalRoot, 'src/shared')
       }
+    },
+    build: {
+      minify: 'esbuild',
+      rollupOptions: {
+        external: ['electron']
+      }
     }
   },
   preload: {
-    plugins: [normalizeWinDrivePlugin(), externalizeDepsPlugin()]
+    plugins: [normalizeWinDrivePlugin()],
+    build: {
+      minify: 'esbuild',
+      rollupOptions: {
+        external: ['electron']
+      }
+    }
   },
   renderer: {
     resolve: {
@@ -59,6 +88,9 @@ export default defineConfig({
         '@shared': resolve(canonicalRoot, 'src/shared')
       }
     },
-    plugins: [react()]
+    plugins: [react()],
+    build: {
+      minify: 'esbuild'
+    }
   }
 })

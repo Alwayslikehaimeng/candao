@@ -406,7 +406,7 @@ export default function YiMuSettingsPanel({
               onChange={(e) => onChangeCfg({ whisperjav_use_cache: e.target.checked })}
               style={{ accentColor: 'var(--candao-pink)' }}
             />
-            <span>启用日文原稿断点缓存（同片重翻 0 秒跳过听写，自动缓存于 L:\WhisperJAV\cache）</span>
+            <span>启用日文原稿断点缓存（同片重翻 0 秒跳过听写，自动保存至已配置的缓存目录）</span>
           </label>
           <details style={{ marginBottom: 12 }}>
             <summary style={{ cursor: 'pointer', fontSize: 12, color: '#6b7280' }}>
@@ -414,12 +414,12 @@ export default function YiMuSettingsPanel({
             </summary>
             <div style={{ paddingTop: 10 }}>
               <div className="form-group">
-                <label className="form-label">whisperjav.exe 路径（留空自动探测 L:\WhisperJAV）</label>
+                <label className="form-label">whisperjav.exe 路径（留空自动探测）</label>
                 <div style={{ display: 'flex', gap: 8 }}>
                   <input
                     className="form-input"
                     value={cfg.whisperjav_exe || ''}
-                    placeholder="L:\WhisperJAV\repo\.venv\Scripts\whisperjav.exe"
+                    placeholder="C:\path\to\whisperjav.exe"
                     onChange={(e) => onChangeCfg({ whisperjav_exe: e.target.value })}
                     style={{ flex: 1 }}
                   />

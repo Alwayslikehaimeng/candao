@@ -1,6 +1,6 @@
 // 简单拼音映射（常用字）
 const PINYIN_MAP: Record<string, string> = {
-  '阿': 'e', '啊': 'a', '锕': 'a', '嗄': 'a', '哎': 'ai', '哀': 'ai', '唉': 'ai', '埃': 'ai', '挨': 'ai', '癌': 'ai',
+  '阿': 'a', '啊': 'a', '锕': 'a', '嗄': 'a', '哎': 'ai', '哀': 'ai', '唉': 'ai', '埃': 'ai', '挨': 'ai', '癌': 'ai',
   '矮': 'ai', '艾': 'ai', '爱': 'ai', '碍': 'ai', '隘': 'ai', '安': 'an', '氨': 'an', '庵': 'an', '谙': 'an', '鞍': 'an',
   '俺': 'an', '岸': 'an', '按': 'an', '案': 'an', '暗': 'an', '黯': 'an', '肮': 'ang', '昂': 'ang', '盎': 'ang', '凹': 'ao',
   '熬': 'ao', '翱': 'ao', '袄': 'ao', '傲': 'ao', '奥': 'ao', '澳': 'ao', '懊': 'ao', '八': 'ba', '巴': 'ba', '扒': 'ba',
@@ -140,7 +140,7 @@ const PINYIN_MAP: Record<string, string> = {
   '遣': 'qian', '欠': 'qian', '枪': 'qiang', '腔': 'qiang', '强': 'qiang', '墙': 'qiang', '抢': 'qiang', '敲': 'qiao', '桥': 'qiao', '乔': 'qiao',
   '巧': 'qiao', '切': 'qie', '茄': 'qie', '且': 'qie', '窃': 'qie', '亲': 'qin', '侵': 'qin', '琴': 'qin', '勤': 'qin', '青': 'qing',
   '轻': 'qing', '氢': 'qing', '倾': 'qing', '清': 'qing', '情': 'qing', '晴': 'qing', '请': 'qing', '庆': 'qing', '穷': 'qiong', '秋': 'qiu',
-  '求': 'qiu', '球': 'qiu', '区': 'qu', '曲': 'qu', '驱': 'qu', '屈': 'qu', '趋': 'qu', '取': 'qu', '趣': 'qu', '去': 'quan',
+  '求': 'qiu', '球': 'qiu', '区': 'qu', '曲': 'qu', '驱': 'qu', '屈': 'qu', '趋': 'qu', '取': 'qu', '趣': 'qu', '去': 'qu',
   '圈': 'quan', '全': 'quan', '权': 'quan', '泉': 'quan', '拳': 'quan', '犬': 'quan', '劝': 'quan', '券': 'quan', '缺': 'que', '却': 'que',
   '确': 'que', '群': 'qun', '然': 'ran', '燃': 'ran', '染': 'ran', '让': 'rang', '绕': 'rao', '热': 're', '人': 'ren', '仁': 'ren',
   '忍': 'ren', '认': 'ren', '任': 'ren', '韧': 'ren', '仍': 'reng', '日': 'ri', '荣': 'rong', '容': 'rong', '溶': 'rong', '熔': 'rong',
@@ -157,7 +157,7 @@ const PINYIN_MAP: Record<string, string> = {
   '势': 'shi', '视': 'shi', '试': 'shi', '饰': 'shi', '室': 'shi', '是': 'shi', '适': 'shi', '释': 'shi', '收': 'shou', '手': 'shou',
   '守': 'shou', '首': 'shou', '寿': 'shou', '受': 'shou', '售': 'shou', '兽': 'shou', '授': 'shou', '瘦': 'shou', '书': 'shu', '抒': 'shu',
   '叔': 'shu', '枢': 'shu', '殊': 'shu', '疏': 'shu', '输': 'shu', '蔬': 'shu', '熟': 'shu', '暑': 'shu', '署': 'shu', '鼠': 'shu',
-  '属': 'zhu', '术': 'shu', '束': 'shu', '述': 'shu', '树': 'shu', '竖': 'shu', '数': 'shu', '刷': 'shua', '帅': 'shuai', '双': 'shuang',
+  '属': 'shu', '术': 'shu', '束': 'shu', '述': 'shu', '树': 'shu', '竖': 'shu', '数': 'shu', '刷': 'shua', '帅': 'shuai', '双': 'shuang',
   '谁': 'shui', '水': 'shui', '睡': 'shui', '顺': 'shun', '说': 'shuo', '司': 'si', '丝': 'si', '私': 'si', '思': 'si', '斯': 'si',
   '撕': 'si', '死': 'si', '四': 'si', '寺': 'si', '似': 'si', '松': 'song', '宋': 'song', '送': 'song', '搜': 'sou', '苏': 'su',
   '俗': 'su', '诉': 'su', '素': 'su', '速': 'su', '宿': 'su', '塑': 'su', '酸': 'suan', '算': 'suan', '虽': 'sui', '随': 'sui',

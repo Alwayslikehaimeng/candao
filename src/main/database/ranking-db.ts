@@ -1,5 +1,13 @@
-import { getDb, saveDatabase } from './schema'
+import { getDb, getDbPath, saveDatabase } from './schema'
+import { queryAll, queryOne } from './db-helpers'
 import { TAG_DICT } from '../crawler/tag-dict'
+import { basename, dirname, join } from 'path'
+import { copyFileSync, mkdirSync } from 'fs'
+import {
+  analyzeTitleTranslation,
+  containsJapaneseKana,
+  isUsableTitleTranslation
+} from '../ranking/title-translation-quality'
 import type {
   RankingWorkView,
   DailyOverallEntry,
@@ -86,26 +94,6 @@ export interface MissingTranslations {
 }
 
 const BJ_OFFSET_MS = 8 * 60 * 60 * 1000
-
-function queryAll(sql: string, params: any[] = []): any[] {
-  const db = getDb()
-  const stmt = db.prepare(sql)
-  try {
-    if (params.length > 0) stmt.bind(params)
-    const rows: any[] = []
-    while (stmt.step()) {
-      rows.push(stmt.getAsObject())
-    }
-    return rows
-  } finally {
-    stmt.free()
-  }
-}
-
-function queryOne(sql: string, params: any[] = []): any | null {
-  const rows = queryAll(sql, params)
-  return rows.length > 0 ? rows[0] : null
-}
 
 /** 归一化番号用于比对：去连字符/下划线/空格、转小写、数字部分去前导零 */
 export function normalizeVideoCode(raw: string): string {
@@ -290,14 +278,93 @@ export function saveLocalRankingSnapshot(
   }
 }
 
+interface TitleCleanupRow {
+  source_text: string
+  zh_text: string
+  reasons: string[]
+}
+
+interface TitleCleanupPlan {
+  rows: TitleCleanupRow[]
+  markCleanupDone: boolean
+}
+
+const TITLE_CLEANUP_META_KEY = 'ranking_title_cleanup_v1'
+
+function planTitleTranslationCleanup(pkg: RelayPackageData): TitleCleanupPlan {
+  const relayTitles = pkg.translations?.titles
+  const hasRelayTitles = !!relayTitles && Object.keys(relayTitles).length > 0
+  const cleanupDone = !!queryOne('SELECT 1 AS ok FROM settings WHERE key = ?', [TITLE_CLEANUP_META_KEY])
+
+  const worksById = new Map<string, string>()
+  for (const row of queryAll('SELECT id, title FROM ranking_works')) {
+    if (row.id && row.title) worksById.set(String(row.id), String(row.title))
+  }
+  for (const [id, work] of Object.entries(pkg.works || {})) {
+    if (id && work?.title) worksById.set(id, work.title)
+  }
+
+  // 日文原题 -> 该作品 id 在中转词典中的译文
+  const relayIdTranslationsByOriginal = new Map<string, string>()
+  if (relayTitles) {
+    for (const [id, title] of worksById) {
+      const relayZh = relayTitles[id]
+      if (title && containsJapaneseKana(title) && typeof relayZh === 'string' && relayZh.trim()) {
+        relayIdTranslationsByOriginal.set(title, relayZh)
+      }
+    }
+  }
+
+  const rows: TitleCleanupRow[] = []
+  for (const row of queryAll(
+    "SELECT source_text, zh_text FROM ranking_translations WHERE kind = 'title'"
+  )) {
+    const sourceText = String(row.source_text || '')
+    const zhText = String(row.zh_text || '')
+    const reasons: string[] = []
+    const analysis = analyzeTitleTranslation(zhText)
+    if (analysis.reason) reasons.push(analysis.reason)
+    if (!cleanupDone && containsJapaneseKana(sourceText) && relayIdTranslationsByOriginal.has(sourceText)) {
+      reasons.push('relay-id-translation-available')
+    }
+    if (reasons.length > 0) rows.push({ source_text: sourceText, zh_text: zhText, reasons })
+  }
+
+  return { rows, markCleanupDone: !cleanupDone && hasRelayTitles }
+}
+
+function backupDatabaseBeforeTitleCleanup(): string | null {
+  const dbPath = getDbPath()
+  if (!dbPath) return null
+  saveDatabase(true)
+  const backupDir = join(dirname(dbPath), 'backups')
+  mkdirSync(backupDir, { recursive: true })
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+  const backupPath = join(backupDir, `${basename(dbPath)}.before-title-cleanup-${stamp}.bak`)
+  copyFileSync(dbPath, backupPath)
+  return backupPath
+}
+
 /** 合并中转数据包（快照按 windowEndUtc 跳过已存在，works upsert，translations 仅补缺不覆盖） */
 export function mergeRelayPackage(pkg: RelayPackageData): {
   addedSnapshots: number
   skippedSnapshots: number
   upsertedWorks: number
   addedTranslations: number
+  removedBadTranslations: number
 } {
   const db = getDb()
+  const cleanup = planTitleTranslationCleanup(pkg)
+
+  if (cleanup.rows.length > 0) {
+    console.log(`[榜单翻译] 清理前坏译文明细（${cleanup.rows.length} 行）:`, JSON.stringify(cleanup.rows))
+    try {
+      const backupPath = backupDatabaseBeforeTitleCleanup()
+      if (backupPath) console.log(`[榜单翻译] 清理前数据库备份: ${backupPath}`)
+    } catch (err: any) {
+      console.warn('[榜单翻译] 清理前数据库备份失败，已保留日志明细:', err?.message || err)
+    }
+  }
 
   // 预先取出本地已有窗口集合
   const existingRows = queryAll('SELECT window_end_utc FROM ranking_snapshots')
@@ -310,6 +377,19 @@ export function mergeRelayPackage(pkg: RelayPackageData): {
 
   db.run('BEGIN TRANSACTION')
   try {
+    // 先清理标题坏译文，释放 (title, 日文原题) 主键，避免 INSERT OR IGNORE 留下旧译文
+    if (cleanup.rows.length > 0) {
+      const deleteStmt = db.prepare("DELETE FROM ranking_translations WHERE kind = 'title' AND source_text = ?")
+      try {
+        for (const row of cleanup.rows) deleteStmt.run([row.source_text])
+      } finally {
+        deleteStmt.free()
+      }
+    }
+    if (cleanup.markCleanupDone) {
+      db.run('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', [TITLE_CLEANUP_META_KEY, '1'])
+    }
+
     // 1. works upsert
     const workStmt = db.prepare(`
       INSERT OR REPLACE INTO ranking_works
@@ -393,7 +473,7 @@ export function mergeRelayPackage(pkg: RelayPackageData): {
           for (const [src, zh] of Object.entries(dict)) {
             if (!src || !zh) continue
             transStmt.run([kind, src, zh])
-            addedTranslations++
+            if (db.getRowsModified() > 0) addedTranslations++
           }
         }
       } finally {
@@ -403,6 +483,7 @@ export function mergeRelayPackage(pkg: RelayPackageData): {
 
     db.run('COMMIT')
     saveDatabase()
+    console.log(`[榜单翻译] 清理坏译文完成，删除 ${cleanup.rows.length} 行`)
   } catch (err) {
     try {
       db.run('ROLLBACK')
@@ -410,7 +491,13 @@ export function mergeRelayPackage(pkg: RelayPackageData): {
     throw err
   }
 
-  return { addedSnapshots, skippedSnapshots, upsertedWorks, addedTranslations }
+  return {
+    addedSnapshots,
+    skippedSnapshots,
+    upsertedWorks,
+    addedTranslations,
+    removedBadTranslations: cleanup.rows.length
+  }
 }
 
 /** 批量写入翻译补全结果（不覆盖已有记录） */
@@ -427,9 +514,17 @@ export function saveRankingTranslations(
     )
     try {
       for (const e of entries) {
-        if (!e.sourceText || !e.zhText) continue
-        stmt.run([e.kind, e.sourceText, e.zhText])
-        written++
+        const zhText = String(e.zhText || '').trim()
+        if (!e.sourceText || !zhText) continue
+        if (e.kind === 'title' && !isUsableTitleTranslation(zhText)) {
+          console.warn(
+            '[榜单翻译] 丢弃不合格的本地标题译文:',
+            JSON.stringify({ sourceText: e.sourceText, zhText })
+          )
+          continue
+        }
+        stmt.run([e.kind, e.sourceText, zhText])
+        if (db.getRowsModified() > 0) written++
       }
     } finally {
       stmt.free()
@@ -456,7 +551,10 @@ function loadTranslationsMap(): {
   const genre = new Map<string, string>()
   const actress = new Map<string, string>()
   for (const r of rows) {
-    if (r.kind === 'title') title.set(r.source_text, r.zh_text)
+    if (r.kind === 'title') {
+      const zhText = String(r.zh_text || '')
+      if (isUsableTitleTranslation(zhText)) title.set(String(r.source_text), zhText.trim())
+    }
     else if (r.kind === 'genre') genre.set(r.source_text, r.zh_text)
     else if (r.kind === 'actress') actress.set(r.source_text, r.zh_text)
   }
@@ -514,7 +612,8 @@ function loadWorkViews(
       const actresses = parseJsonArray(r.actresses)
       const genres = parseJsonArray(r.genres)
 
-      const titleZh = title ? transMap.title.get(title) || null : null
+      // 标题优先按作品 id 查，其次按日文原题查；不合格译文已由 loadTranslationsMap 过滤掉
+      const titleZh = title ? transMap.title.get(id) || transMap.title.get(title) || null : null
       if (title && !titleZh) missingTitles.add(title)
 
       const actressesZh = actresses.map((a) => {

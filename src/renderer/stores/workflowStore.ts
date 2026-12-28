@@ -19,6 +19,13 @@ interface WorkflowStoreState {
 }
 
 let unsubUpdate: (() => void) | null = null
+let liveEventReceived = false
+
+function tasksFingerprint(tasks: WorkflowTask[]): string {
+  return tasks
+    .map((t) => `${t.id}:${t.overall_status}:${t.online_status}:${t.subtitle_status}:${t.progress}:${t.current_stage || ''}`)
+    .join('|')
+}
 
 export const useWorkflowStore = create<WorkflowStoreState>((set, get) => ({
   paused: false,
@@ -30,18 +37,28 @@ export const useWorkflowStore = create<WorkflowStoreState>((set, get) => ({
   init: () => {
     if (get().initialized) return
     set({ initialized: true })
-    window.api.getWorkflowSnapshot().then((snap) => get().applySnapshot(snap)).catch(() => {})
+    liveEventReceived = false
     if (unsubUpdate) unsubUpdate()
     unsubUpdate = window.api.onWorkflowUpdated((snap) => {
+      liveEventReceived = true
       get().applySnapshot(snap)
     })
+    window.api
+      .getWorkflowSnapshot()
+      .then((snap) => {
+        if (!liveEventReceived) get().applySnapshot(snap)
+      })
+      .catch(() => {})
   },
 
   applySnapshot: (snapshot) => {
+    const prev = get()
+    // 若仅追加日志而任务列表状态未变，保留原 tasks 引用，彻底避免惊群唤醒全部 VideoCard
+    const sameTasks = tasksFingerprint(prev.tasks) === tasksFingerprint(snapshot.tasks)
     set({
       paused: snapshot.paused,
       activeTaskId: snapshot.activeTaskId,
-      tasks: snapshot.tasks,
+      tasks: sameTasks ? prev.tasks : snapshot.tasks,
       logs: snapshot.logs
     })
   },
@@ -83,7 +100,6 @@ export const useWorkflowStore = create<WorkflowStoreState>((set, get) => ({
   }
 }))
 
-/** 查询某视频当前未完成（排队/加工中/暂停/失败）的最新任务，用于海报卡片极简动态角标 */
 export function selectActiveTaskForVideo(tasks: WorkflowTask[], videoId: number): WorkflowTask | undefined {
   return tasks.find(
     (t) =>

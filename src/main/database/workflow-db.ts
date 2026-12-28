@@ -1,4 +1,5 @@
 import { getDb, saveDatabase } from './schema'
+import { queryAll, queryOne } from './db-helpers'
 import type {
   WorkflowTask,
   WorkflowOverallStatus,
@@ -7,26 +8,6 @@ import type {
   WorkflowSubtitleSource,
   WorkflowStage
 } from '../../shared/types'
-
-function queryAll(sql: string, params: any[] = []): any[] {
-  const db = getDb()
-  const stmt = db.prepare(sql)
-  try {
-    if (params.length > 0) stmt.bind(params)
-    const rows: any[] = []
-    while (stmt.step()) {
-      rows.push(stmt.getAsObject())
-    }
-    return rows
-  } finally {
-    stmt.free()
-  }
-}
-
-function queryOne(sql: string, params: any[] = []): any | null {
-  const rows = queryAll(sql, params)
-  return rows.length > 0 ? rows[0] : null
-}
 
 function mapRow(row: any): WorkflowTask {
   const rawSub = row.subtitle_status

@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Modal, Spin, message } from 'antd'
 import { DeleteOutlined, PlayCircleOutlined, ReloadOutlined, VideoCameraOutlined, ClockCircleOutlined, HistoryOutlined } from '@ant-design/icons'
+import { createRequestGuard, toFileUrl } from '../utils/format'
 import type { PlayHistoryItem } from '../../shared/types'
 
 interface Props {
@@ -50,19 +51,24 @@ export default function HistoryPage({ onOpenVideo }: Props) {
   const [tab, setTab] = useState<HistoryTab>('timeline')
   const [items, setItems] = useState<PlayHistoryItem[]>([])
   const [loading, setLoading] = useState(true)
+  const reqGuard = useRef(createRequestGuard())
 
   const loadData = async (targetTab: HistoryTab = tab) => {
+    const token = reqGuard.current.next()
     setLoading(true)
     try {
       const list =
         targetTab === 'timeline'
           ? await window.api.listPlayHistory(200)
           : await window.api.listTopPlayedVideos(100)
+      if (!reqGuard.current.isLatest(token)) return
       setItems(list)
     } catch (e: any) {
-      message.error('加载观看记录失败: ' + (e?.message || e))
+      if (reqGuard.current.isLatest(token)) {
+        message.error('加载观看记录失败: ' + (e?.message || e))
+      }
     } finally {
-      setLoading(false)
+      if (reqGuard.current.isLatest(token)) setLoading(false)
     }
   }
 
@@ -163,10 +169,11 @@ export default function HistoryPage({ onOpenVideo }: Props) {
       >
         {item.cover_path ? (
           <img
-            src={`file://${item.cover_path}`}
+            src={toFileUrl(item.cover_path)}
             alt={item.title || item.code}
             style={{ width: '100%', height: '100%', objectFit: 'cover' }}
             loading="lazy"
+            decoding="async"
           />
         ) : (
           <VideoCameraOutlined style={{ fontSize: 22, opacity: 0.3 }} />

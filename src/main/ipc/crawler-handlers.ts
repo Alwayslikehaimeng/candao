@@ -8,16 +8,18 @@ import {
   addSampleImages
 } from '../database/video'
 import { getCoversDir, getDb, saveDatabase } from '../database/schema'
-import { fetchFanza } from '../crawler/fanza'
-import { fetchFc2 } from '../crawler/fc2'
-import { fetchJavbus } from '../crawler/javbus'
-import { fetchVideoDmm } from '../crawler/video-dmm'
-import { searchVideoDmmId } from '../crawler/video-dmm-search'
-import { fetchCaribbeancom } from '../crawler/caribbeancom'
-import { translateCrawlResult } from '../utils/ai-translate'
-import { downloadImage } from '../utils/download'
 import { getProxyConfig } from '../utils/proxy'
 import type { Video, CrawlResult } from '../../shared/types'
+
+// 爬虫与翻译模块按需动态加载，彻底移出冷启动关键路径（0ms/0KB 启动开销）
+const loadFanza = () => import('../crawler/fanza')
+const loadFc2 = () => import('../crawler/fc2')
+const loadJavbus = () => import('../crawler/javbus')
+const loadVideoDmm = () => import('../crawler/video-dmm')
+const loadVideoDmmSearch = () => import('../crawler/video-dmm-search')
+const loadCaribbeancom = () => import('../crawler/caribbeancom')
+const loadAiTranslate = () => import('../utils/ai-translate')
+const loadDownload = () => import('../utils/download')
 
 /** 计算本地图片轻量指纹（文件大小 + 前 1024 字节哈希） */
 function computeImageFingerprint(filePath: string): { size: number; hash: string } {
@@ -41,6 +43,8 @@ export function registerCrawlerHandlers(): void {
     // Caribbeancom 格式：digits-digits（如 072015-925）
     if (/^\d{6}-\d{2,4}$/.test(code)) {
       try {
+        const { fetchCaribbeancom } = await loadCaribbeancom()
+        const { translateCrawlResult } = await loadAiTranslate()
         const raw = await fetchCaribbeancom(code, proxy)
         const data = await translateCrawlResult(raw)
         return { success: true, data }
@@ -54,10 +58,13 @@ export function registerCrawlerHandlers(): void {
     // 优先 video.dmm
     try {
       console.log('[抓取] 尝试 video.dmm:', code)
+      const { searchVideoDmmId } = await loadVideoDmmSearch()
       const videoDmmId = await searchVideoDmmId(code, proxy)
       if (videoDmmId) {
         const detailUrl = `https://video.dmm.co.jp/av/content/?id=${videoDmmId}`
         console.log('[抓取] video.dmm 详情页:', detailUrl)
+        const { fetchVideoDmm } = await loadVideoDmm()
+        const { translateCrawlResult } = await loadAiTranslate()
         const raw = await fetchVideoDmm(detailUrl, proxy)
         const data = await translateCrawlResult(raw)
         return { success: true, data }
@@ -71,6 +78,8 @@ export function registerCrawlerHandlers(): void {
 
     // FANZA 备用
     try {
+      const { fetchFanza } = await loadFanza()
+      const { translateCrawlResult } = await loadAiTranslate()
       const raw = await fetchFanza(code, proxy)
       const data = await translateCrawlResult(raw)
       return { success: true, data }
@@ -87,6 +96,8 @@ export function registerCrawlerHandlers(): void {
   ipcMain.handle('crawler:fetchFc2', async (_, code: string) => {
     try {
       const proxyConfig = getProxyConfig()
+      const { fetchFc2 } = await loadFc2()
+      const { translateCrawlResult } = await loadAiTranslate()
       const raw = await fetchFc2(code, proxyConfig.enabled ? proxyConfig : undefined)
       const data = await translateCrawlResult(raw)
       return { success: true, data }
@@ -100,6 +111,8 @@ export function registerCrawlerHandlers(): void {
     try {
       const proxyConfig = getProxyConfig()
       const proxy = proxyConfig.enabled ? proxyConfig : undefined
+      const { fetchJavbus } = await loadJavbus()
+      const { translateCrawlResult } = await loadAiTranslate()
       const raw = await fetchJavbus(code, proxy)
       const data = await translateCrawlResult(raw)
       return { success: true, data }
@@ -118,13 +131,16 @@ export function registerCrawlerHandlers(): void {
       if (url.includes('javbus.com') || url.includes('javbus.org')) {
         const codeMatch = url.match(/javbus\.(?:com|org)\/([^/?#]+)/i)
         if (!codeMatch) throw new Error('无法从 URL 提取番号')
+        const { fetchJavbus } = await loadJavbus()
         raw = await fetchJavbus(codeMatch[1], proxy)
       } else if (url.includes('caribbeancom.com')) {
         const codeMatch = url.match(/moviepages\/([^/]+)/i)
         if (!codeMatch) throw new Error('无法从 Caribbeancom URL 提取番号')
+        const { fetchCaribbeancom } = await loadCaribbeancom()
         raw = await fetchCaribbeancom(codeMatch[1], proxy)
       } else if (url.includes('dmm.co.jp')) {
         if (url.includes('video.dmm.co.jp')) {
+          const { fetchVideoDmm } = await loadVideoDmm()
           raw = await fetchVideoDmm(url, proxy)
         } else {
           const cidMatch = url.match(/cid=([a-z0-9_]+)/i)
@@ -134,16 +150,23 @@ export function registerCrawlerHandlers(): void {
             if (codeMatch) {
               const code = `${codeMatch[1].toUpperCase()}-${parseInt(codeMatch[2], 10)}`
               try {
+                const { fetchFanza } = await loadFanza()
                 fetched = await fetchFanza(code, proxy)
               } catch {}
             }
           }
-          raw = fetched || (await fetchVideoDmm(url, proxy))
+          if (fetched) {
+            raw = fetched
+          } else {
+            const { fetchVideoDmm } = await loadVideoDmm()
+            raw = await fetchVideoDmm(url, proxy)
+          }
         }
       } else {
         throw new Error('不支持的 URL 格式（支持 DMM / FANZA / JavBus / Caribbeancom）')
       }
 
+      const { translateCrawlResult } = await loadAiTranslate()
       const data = await translateCrawlResult(raw)
       return { success: true, data }
     } catch (error: any) {
@@ -154,6 +177,7 @@ export function registerCrawlerHandlers(): void {
   // 下载封面和示例图（示例图 4 并发下载 + 去重）
   ipcMain.handle('crawler:downloadImages', async (_, videoId: number, coverUrl: string, sampleUrls: string[] = []) => {
     try {
+      const { downloadImage } = await loadDownload()
       const coversDir = getCoversDir()
       const results: { cover_path: string; sample_paths: string[] } = {
         cover_path: '',
@@ -285,101 +309,5 @@ export function registerCrawlerHandlers(): void {
     } catch (error: any) {
       return { success: false, error: error.message }
     }
-  })
-
-  // 批量重新抓取视频（可选指定 ID 列表）
-  ipcMain.handle('crawler:reCrawlAll', async (_, videoIds?: number[]) => {
-    const proxyConfig = getProxyConfig()
-    const proxy = proxyConfig.enabled ? proxyConfig : undefined
-    const allVideos: Video[] = videoIds
-      ? videoIds.map((id) => getVideo(id)).filter((v): v is Video => v !== null)
-      : listVideos({})
-    console.log(`[批量抓取] 共 ${allVideos.length} 个视频`)
-
-    let success = 0
-    let failed = 0
-    let skipped = 0
-
-    for (const video of allVideos) {
-      const code = video.code
-      const category = video.category
-
-      if (category === 'fc2' || category === 'other') {
-        skipped++
-        continue
-      }
-
-      console.log(`[批量抓取] ${success + failed + skipped + 1}/${allVideos.length}: ${code}`)
-
-      try {
-        let raw: CrawlResult | undefined
-
-        if (/^\d{6}-\d{2,4}$/.test(code)) {
-          raw = await fetchCaribbeancom(code, proxy)
-        } else {
-          try {
-            const videoDmmId = await searchVideoDmmId(code, proxy)
-            if (videoDmmId) {
-              const detailUrl = `https://video.dmm.co.jp/av/content/?id=${videoDmmId}`
-              raw = await fetchVideoDmm(detailUrl, proxy)
-            }
-          } catch {}
-
-          if (!raw) {
-            try {
-              raw = await fetchFanza(code, proxy)
-            } catch {}
-          }
-        }
-
-        if (raw) {
-          const result = await translateCrawlResult(raw)
-          const existingActors = video.actors?.map((a) => a.name)
-          const existingTags = video.tags?.map((t) => t.name)
-          updateVideo(video.id, {
-            title: result.title || video.title || undefined,
-            rating: result.rating ?? video.rating ?? undefined,
-            release_date: result.release_date || video.release_date || undefined,
-            duration: result.duration ?? video.duration ?? undefined,
-            maker: result.maker || video.maker || undefined,
-            director: result.director || video.director || undefined,
-            description: result.description || video.description || undefined,
-            fanza_url: result.fanza_url || video.fanza_url || undefined,
-            series: result.series || video.series || undefined,
-            label: result.label || video.label || undefined,
-            video_type: result.video_type || video.video_type || undefined,
-            product_code: result.product_code || video.product_code || undefined,
-            actors: result.actors?.length > 0 ? result.actors : existingActors,
-            tags: result.tags?.length > 0 ? result.tags : existingTags,
-            source: result.source || video.source || undefined
-          })
-
-          if (result.cover_url) {
-            try {
-              const coversDir = getCoversDir()
-              const coverPath = join(coversDir, `${video.id}_cover.jpg`)
-              await downloadImage(result.cover_url, coverPath)
-              updateVideo(video.id, { cover_path: coverPath })
-            } catch (err: any) {
-              console.log(`[批量抓取] 封面下载失败 (${code}):`, err?.message || err)
-            }
-          }
-
-          success++
-          console.log(`[批量抓取] ✅ ${code}`)
-        } else {
-          failed++
-          console.log(`[批量抓取] ❌ ${code} - 未找到`)
-        }
-      } catch (e: any) {
-        failed++
-        console.log(`[批量抓取] ❌ ${code} - ${e?.message || e}`)
-      }
-
-      await new Promise((r) => setTimeout(r, 800))
-    }
-
-    console.log(`[批量抓取] 完成: 成功 ${success}, 失败 ${failed}, 跳过 ${skipped}`)
-    return { success, failed, skipped }
   })
 }

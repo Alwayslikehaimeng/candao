@@ -213,7 +213,7 @@ function loadConfigFromDb(): MpvPaceConfig {
 export function getMpvPaceStatus(): MpvPaceStatus {
   return {
     config: { ...currentConfig },
-    detectedMpvPath: detectMpvPath(),
+    detectedMpvPath: cachedDetectedMpvPath ?? '',
     shortcutRegistered,
     connected,
     isPaused,
@@ -744,7 +744,7 @@ function registerCooldownShortcut(cfg: MpvPaceConfig): { ok: boolean; error?: st
 export function initMpvPace(onStatusChange?: () => void): void {
   statusChangeCallback = onStatusChange || null
   currentConfig = loadConfigFromDb()
-  detectMpvPath()
+  // 冷启动不阻塞主线程拉起 reg.exe/where.exe；首次播放或打开设置时再按需探测
   const res = registerCooldownShortcut(currentConfig)
   if (!res.ok) {
     console.warn('[MPV节奏]', res.error)

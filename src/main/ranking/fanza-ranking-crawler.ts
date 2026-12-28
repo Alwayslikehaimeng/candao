@@ -1,4 +1,4 @@
-import axios from 'axios'
+import { httpPostJson, type HttpProxyOption } from '../utils/http'
 import { resolveEffectiveProxy } from '../utils/proxy'
 import {
   hasRankingSnapshot,
@@ -67,20 +67,12 @@ function sleep(ms: number): Promise<void> {
 
 async function fetchSinglePage(
   offset: number,
-  proxy?: { protocol: string; host: string; port: number }
+  proxy?: HttpProxyOption
 ): Promise<{ targetWindowEndAt: string | null; items: any[] }> {
-  const axiosConfig: Record<string, any> = {
-    headers: RANKING_HEADERS,
-    timeout: 20000
-  }
-  if (proxy && proxy.protocol !== 'socks5') {
-    axiosConfig.proxy = { protocol: proxy.protocol, host: proxy.host, port: proxy.port }
-  }
-
   let lastErr: any = null
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
     try {
-      const res = await axios.post(
+      const res = await httpPostJson(
         GRAPHQL_ENDPOINT,
         {
           operationName: 'ContentRankingPage',
@@ -95,7 +87,11 @@ async function fetchSinglePage(
             shouldGetBookmark: false
           }
         },
-        axiosConfig
+        {
+          headers: RANKING_HEADERS,
+          timeoutMs: 20000,
+          proxy: proxy || false
+        }
       )
 
       if (res.data?.errors?.length) {

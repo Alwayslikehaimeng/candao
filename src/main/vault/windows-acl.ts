@@ -25,8 +25,10 @@ function escapePsSingleQuoted(str: string): string {
   return str.replace(/'/g, "''")
 }
 
+const ntfsDriveCache = new Map<string, boolean>()
+
 /**
- * 检测指定路径所在盘符是否为 NTFS 文件系统
+ * 检测指定路径所在盘符是否为 NTFS 文件系统（按盘符缓存，避免重复同步拉起 fsutil/powershell）
  */
 export function isNtfsDrive(targetPath: string): boolean {
   if (process.platform !== 'win32' || !targetPath) return false
@@ -34,21 +36,27 @@ export function isNtfsDrive(targetPath: string): boolean {
   const driveLetter = root.replace(/[^A-Za-z]/g, '').toUpperCase()
   if (!driveLetter) return false
 
+  const cached = ntfsDriveCache.get(driveLetter)
+  if (cached !== undefined) return cached
+
+  let result = false
   try {
     const out = execFileSync(
       'fsutil',
       ['fsinfo', 'volumeinfo', `${driveLetter}:\\`],
       { ...EXEC_OPTS, encoding: 'utf8' }
     )
-    return /NTFS/i.test(out)
+    result = /NTFS/i.test(out)
   } catch {
     try {
       const out = runPowerShell(`(Get-Volume -DriveLetter '${driveLetter}').FileSystem`)
-      return out.trim().toUpperCase() === 'NTFS'
+      result = out.trim().toUpperCase() === 'NTFS'
     } catch {
-      return false
+      result = false
     }
   }
+  ntfsDriveCache.set(driveLetter, result)
+  return result
 }
 
 /**

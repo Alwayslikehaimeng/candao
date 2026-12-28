@@ -11,9 +11,10 @@ import {
   unlinkSync,
   writeFileSync
 } from 'fs'
-import { basename, dirname, extname, join, parse, relative } from 'path'
+import { basename, dirname, extname, isAbsolute, join, parse, relative } from 'path'
 import { createHash } from 'crypto'
 import { getDb, getSetting, saveDatabase, setSetting } from '../database/schema'
+import { queryAll, queryOne } from '../database/db-helpers'
 import {
   computeCryptoLayout,
   computeDecryptedXunleiCid,
@@ -22,7 +23,8 @@ import {
   generateMasterKeyHex,
   generateRandomIvHex,
   transformSmallFileInPlace,
-  transformVideoInPlace
+  transformVideoInPlace,
+  transformVideoToFile
 } from './crypto'
 import {
   discoverAssociatedSubtitles,
@@ -126,29 +128,60 @@ let batchState: VaultBatchProgress = {
   errors: []
 }
 
-function queryAll<T = any>(sql: string, params: any[] = []): T[] {
-  const db = getDb()
-  if (!db) return []
-  try {
-    const stmt = db.prepare(sql)
-    try {
-      if (params.length > 0) stmt.bind(params)
-      const rows: T[] = []
-      while (stmt.step()) {
-        rows.push(stmt.getAsObject() as T)
-      }
-      return rows
-    } finally {
-      stmt.free()
-    }
-  } catch {
-    return []
-  }
+function isSameDrive(a: string, b: string): boolean {
+  return parse(a).root.toLowerCase() === parse(b).root.toLowerCase()
 }
 
-function queryOne<T = any>(sql: string, params: any[] = []): T | null {
-  const rows = queryAll<T>(sql, params)
-  return rows.length > 0 ? rows[0] : null
+function writeVaultJournal(videoId: number, op: 'encrypt' | 'decrypt', filePath: string, ivHex: string, headSize: number, tailSize: number): number {
+  const db = getDb()
+  db.run(
+    `INSERT INTO vault_journal (video_id, op, file_path, iv_hex, head_size, tail_size) VALUES (?, ?, ?, ?, ?, ?)`,
+    [videoId, op, filePath, ivHex, headSize, tailSize]
+  )
+  const row = queryOne<{ id: number }>('SELECT last_insert_rowid() as id')
+  saveDatabase(true)
+  return row?.id || 0
+}
+
+function clearVaultJournal(journalId: number): void {
+  if (!journalId) return
+  try {
+    getDb().run('DELETE FROM vault_journal WHERE id = ?', [journalId])
+    saveDatabase(true)
+  } catch {}
+}
+
+/** 启动时检测上次进程崩溃遗留的同盘原地加解密事务日志并对称回滚 */
+function recoverVaultJournal(): void {
+  if (!masterKeyBuf) return
+  const rows = queryAll<{
+    id: number
+    video_id: number
+    op: string
+    file_path: string
+    iv_hex: string
+    head_size: number
+    tail_size: number
+  }>('SELECT * FROM vault_journal ORDER BY id DESC')
+  for (const row of rows) {
+    try {
+      if (row.file_path && existsSync(row.file_path)) {
+        unlockFile(row.file_path)
+        transformVideoInPlace(
+          row.file_path,
+          masterKeyBuf,
+          Buffer.from(row.iv_hex, 'hex'),
+          row.head_size,
+          row.tail_size
+        )
+        console.warn(`[Vault] 已从崩溃事务日志对称回滚文件: ${row.file_path}`)
+      }
+    } catch (err) {
+      console.error('[Vault] 回滚事务日志失败:', row.id, err)
+    } finally {
+      clearVaultJournal(row.id)
+    }
+  }
 }
 
 function normalizeConfig(raw: Partial<VaultConfig> | null | undefined): VaultConfig {
@@ -201,14 +234,14 @@ function moveFileFast(srcPath: string, destPath: string): void {
 }
 
 /**
- * 若伪装子目录已空，向上清理空子目录（绝不删除 vaultRootDir 本身）
+ * 若伪装子目录已空，向上清理空子目录（严格路径边界，绝不逃逸或删除 vaultRootDir 本身）
  */
 function cleanupEmptyVaultDirs(startDir: string, vaultRootDir: string): void {
   const rootNorm = vaultRootDir.replace(/[\\/]+$/, '').toLowerCase()
   let cur = startDir
   for (let depth = 0; depth < 5; depth++) {
-    const curNorm = cur.replace(/[\\/]+$/, '').toLowerCase()
-    if (!curNorm || curNorm === rootNorm || !curNorm.startsWith(rootNorm)) break
+    const rel = relative(vaultRootDir, cur)
+    if (!rel || rel.startsWith('..') || isAbsolute(rel)) break
     if (!existsSync(cur)) break
     try {
       const items = readdirSync(cur)
@@ -217,7 +250,7 @@ function cleanupEmptyVaultDirs(startDir: string, vaultRootDir: string): void {
       unlockDirectory(parent)
       unlockDirectory(cur)
       rmdirSync(cur)
-      if (currentConfig.aclProtectEnabled && parent.toLowerCase() !== rootNorm) {
+      if (currentConfig.aclProtectEnabled && parent.replace(/[\\/]+$/, '').toLowerCase() !== rootNorm) {
         lockDirectory(parent, true)
       }
       cur = parent
@@ -308,13 +341,24 @@ export async function initVault(): Promise<void> {
   masterKeyHex = keyHex
   masterKeyBuf = Buffer.from(keyHex, 'hex')
 
-  // 3. 启动本地流式解密 HTTP 服务
+  // 3. 绑定主密钥并检查上次崩溃事务日志；流服务按需懒启动（有加密视频时才起端口）
   vaultStreamServer.setMasterKey(masterKeyBuf)
-  try {
-    await vaultStreamServer.start()
-  } catch (err) {
-    console.error('[Vault] 启动本地解密流服务失败:', err)
+  recoverVaultJournal()
+  const encRow = queryOne<{ cnt: number }>('SELECT COUNT(*) as cnt FROM video_vault WHERE encrypted = 1')
+  if ((encRow?.cnt || 0) > 0) {
+    try {
+      await vaultStreamServer.start()
+    } catch (err) {
+      console.error('[Vault] 启动本地解密流服务失败:', err)
+    }
   }
+}
+
+export async function ensureVaultStreamStarted(): Promise<number | null> {
+  if (vaultStreamServer.getPort() !== null) return vaultStreamServer.getPort()
+  if (!masterKeyBuf) return null
+  vaultStreamServer.setMasterKey(masterKeyBuf)
+  return vaultStreamServer.start()
 }
 
 export function shutdownVault(): void {
@@ -512,21 +556,41 @@ export function encryptVideo(videoId: number, skipManifestSync = false): VaultOp
     const targetParentDir = dirname(targetSubDir)
     ensureDirChain(targetSubDir)
 
-    // 3. 计算头尾加密区间并执行原地就地加密
+    // 3. 计算头尾加密区间并安全执行加/密移动（同盘 WAL+对称回滚；跨盘流式直写目标 .part 绝不损毁源文件）
     const stat = statSync(originalPath)
     const layout = computeCryptoLayout(stat.size)
     const ivHex = generateRandomIvHex()
     const ivBuf = Buffer.from(ivHex, 'hex')
 
-    // 若原文件带只读属性先解除
     unlockFile(originalPath)
-    transformVideoInPlace(originalPath, masterKeyBuf, ivBuf, layout.headSize, layout.tailSize)
-
-    // 4. 移动至学习资料伪装目录并加防删 ACL
-    withUnlockedDirectory(targetSubDir, enableAcl, () => {
-      moveFileFast(originalPath, disguisedVideoPath)
-      lockFile(disguisedVideoPath, enableAcl)
-    })
+    let crossDriveMoved = false
+    if (isSameDrive(originalPath, disguisedVideoPath)) {
+      const journalId = writeVaultJournal(videoId, 'encrypt', originalPath, ivHex, layout.headSize, layout.tailSize)
+      let transformedInPlace = false
+      try {
+        transformVideoInPlace(originalPath, masterKeyBuf, ivBuf, layout.headSize, layout.tailSize)
+        transformedInPlace = true
+        withUnlockedDirectory(targetSubDir, enableAcl, () => {
+          renameSync(originalPath, disguisedVideoPath)
+          lockFile(disguisedVideoPath, enableAcl)
+        })
+        clearVaultJournal(journalId)
+      } catch (moveErr) {
+        if (transformedInPlace && existsSync(originalPath)) {
+          try {
+            transformVideoInPlace(originalPath, masterKeyBuf, ivBuf, layout.headSize, layout.tailSize)
+          } catch {}
+        }
+        clearVaultJournal(journalId)
+        throw moveErr
+      }
+    } else {
+      withUnlockedDirectory(targetSubDir, enableAcl, () => {
+        transformVideoToFile(originalPath, disguisedVideoPath, masterKeyBuf!, ivBuf, layout)
+        lockFile(disguisedVideoPath, enableAcl)
+      })
+      crossDriveMoved = true
+    }
 
     // 5. 加密并移入所有关联字幕
     const encryptedSubs: {
@@ -605,7 +669,15 @@ export function encryptVideo(videoId: number, skipManifestSync = false): VaultOp
       "UPDATE videos SET file_path = ?, file_size = ?, updated_at = datetime('now', 'localtime') WHERE id = ?",
       [disguisedVideoPath, layout.fileSize, videoId]
     )
-    saveDatabase()
+    saveDatabase(true)
+
+    // 跨盘流式加密在数据库持久化成功后再删除源文件，确保中途任何故障源文件 100% 完好
+    if (crossDriveMoved && existsSync(originalPath)) {
+      try { unlinkSync(originalPath) } catch {}
+    }
+
+    // 首次产生加密视频时按需启动本地流服务
+    ensureVaultStreamStarted().catch(() => {})
 
     if (!skipManifestSync) {
       syncRecoveryManifest()
@@ -658,18 +730,36 @@ export function decryptAndRestoreVideo(
     const vaultSubDir = dirname(rec.vault_path)
     const enableAcl = currentConfig.aclProtectEnabled && isNtfsDrive(currentConfig.vaultRootDir)
 
-    // 1. 解锁文件与父目录 → 原地解密视频 → 移回还原路径
-    withUnlockedDirectory(vaultSubDir, enableAcl, () => {
-      unlockFile(rec.vault_path)
-      transformVideoInPlace(
-        rec.vault_path,
-        masterKeyBuf!,
-        Buffer.from(rec.iv_hex, 'hex'),
-        rec.head_size,
-        rec.tail_size
-      )
-      moveFileFast(rec.vault_path, destVideoPath)
-    })
+    // 1. 解锁文件与父目录 → 安全解密并移回还原路径（跨盘流式直写不破坏库内密文，同盘 WAL 防崩溃）
+    const ivBuf = Buffer.from(rec.iv_hex, 'hex')
+    const decLayout = { fileSize: rec.file_size, headSize: rec.head_size, tailSize: rec.tail_size }
+    if (isSameDrive(rec.vault_path, destVideoPath)) {
+      const journalId = writeVaultJournal(videoId, 'decrypt', rec.vault_path, rec.iv_hex, rec.head_size, rec.tail_size)
+      let transformedInPlace = false
+      try {
+        withUnlockedDirectory(vaultSubDir, enableAcl, () => {
+          unlockFile(rec.vault_path)
+          transformVideoInPlace(rec.vault_path, masterKeyBuf!, ivBuf, rec.head_size, rec.tail_size)
+          transformedInPlace = true
+          renameSync(rec.vault_path, destVideoPath)
+        })
+        clearVaultJournal(journalId)
+      } catch (decErr) {
+        if (transformedInPlace && existsSync(rec.vault_path)) {
+          try {
+            transformVideoInPlace(rec.vault_path, masterKeyBuf!, ivBuf, rec.head_size, rec.tail_size)
+          } catch {}
+        }
+        clearVaultJournal(journalId)
+        throw decErr
+      }
+    } else {
+      transformVideoToFile(rec.vault_path, destVideoPath, masterKeyBuf!, ivBuf, decLayout)
+      withUnlockedDirectory(vaultSubDir, enableAcl, () => {
+        unlockFile(rec.vault_path)
+        unlinkSync(rec.vault_path)
+      })
+    }
 
     // 2. 解密还原所有关联字幕
     const subs = getVaultSubtitles(videoId)

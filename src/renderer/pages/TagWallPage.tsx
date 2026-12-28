@@ -3,7 +3,6 @@ import { Spin } from 'antd'
 import { SearchOutlined, CloseCircleFilled, TagOutlined } from '@ant-design/icons'
 import { buildTagSearchIndex, matchTag } from '../utils/pinyin'
 import type { TagWithCount } from '../../shared/types'
-import type { TagSearchIndex } from '../utils/pinyin'
 
 interface Props {
   onSelectTag: (tagName: string) => void
@@ -110,7 +109,7 @@ export default function TagWallPage({ onSelectTag }: Props) {
                 <div
                   key={tag.id}
                   className="tag-capsule"
-                  style={{ animation: `slideUp 0.3s ease-out ${index * 0.03}s both` }}
+                  style={{ animation: `slideUp 0.25s ease-out ${(Math.min(index, 15) * 0.02).toFixed(3)}s both` }}
                   onClick={() => onSelectTag(tag.name)}
                 >
                   <span className="tag-capsule-name">{tag.name}</span>

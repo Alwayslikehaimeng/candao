@@ -2,7 +2,7 @@ import { app, shell, screen, BrowserWindow, Tray, Menu, Notification, nativeImag
 import { join } from 'path'
 import { existsSync } from 'fs'
 import { registerIpcHandlers } from './ipc/handlers'
-import { initDatabase, getSetting, setSetting } from './database/schema'
+import { initDatabase, flushDatabase, getSetting, setSetting } from './database/schema'
 import { workflowManager } from './workflow/workflow-manager'
 import { getWorkflowGeneralConfig } from './workflow/workflow-config'
 import { initBossKey, disposeBossKey, notifyMainWindowShown } from './utils/boss-key'
@@ -245,7 +245,7 @@ function createWindow(): void {
       if (!mainWindow || mainWindow.isDestroyed()) return
       if (mainWindow.isMaximized() || mainWindow.isMinimized() || mainWindow.isFullScreen()) return
       const [width, height] = mainWindow.getSize()
-      setSetting(WINDOW_SIZE_SETTING_KEY, JSON.stringify({ width, height }))
+      setSetting(WINDOW_SIZE_SETTING_KEY, JSON.stringify({ width, height }), false)
     }, 300)
   })
 
@@ -287,23 +287,27 @@ app.whenReady().then(async () => {
     app.setAppUserModelId(app.isPackaged ? 'com.candao.app' : '喰导 CanDao')
   }
 
+  // 1. 极速关键路径：仅初始化数据库（PRAGMA user_version 快路径 <10ms）+ 注册 IPC，立即建窗
   await initDatabase()
-  await initVault()
   registerIpcHandlers()
-  workflowManager.init()
-  rankingManager.init()
-
-  createTray()
   createWindow()
-  initBossKey({
-    getMainWindow: () => mainWindow,
-    showMainWindow,
-    ensureTray: () => {
-      createTray()
-      updateTrayMenu()
-    }
+
+  // 2. 非首屏后台子系统延后至窗口创建后初始化，零阻塞首帧
+  setImmediate(async () => {
+    await initVault().catch((err) => console.error('[Vault] 后台初始化失败:', err))
+    createTray()
+    initBossKey({
+      getMainWindow: () => mainWindow,
+      showMainWindow,
+      ensureTray: () => {
+        createTray()
+        updateTrayMenu()
+      }
+    })
+    initMpvPace(() => updateTrayMenu())
+    workflowManager.init()
+    rankingManager.init()
   })
-  initMpvPace(() => updateTrayMenu())
 
   app.on('activate', function () {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
@@ -315,12 +319,14 @@ app.on('will-quit', () => {
   disposeMpvPace()
   shutdownVault()
   shutdownManagedOllama()
+  flushDatabase()
 })
 
 app.on('before-quit', () => {
   isQuitting = true
   rankingManager.shutdown()
   workflowManager.shutdown()
+  flushDatabase()
 })
 
 app.on('window-all-closed', () => {

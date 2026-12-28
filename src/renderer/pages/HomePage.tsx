@@ -5,7 +5,6 @@ import {
   DeleteOutlined,
   SortAscendingOutlined,
   SortDescendingOutlined,
-  SyncOutlined,
   ThunderboltOutlined,
   VideoCameraOutlined
 } from '@ant-design/icons'
@@ -26,7 +25,6 @@ export default function HomePage({ onViewDetail, onCountsChange }: Props) {
   const { videos, loading, filters, setFilters, refreshVideos } = useVideoStore()
   const [batchMode, setBatchMode] = useState(false)
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set())
-  const [reCrawling, setReCrawling] = useState(false)
   const enqueueWorkflow = useWorkflowStore((s) => s.enqueue)
   const { isWide, activeColumns, setCurrentColumns } = useEffectiveGridColumns()
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -55,6 +53,11 @@ export default function HomePage({ onViewDetail, onCountsChange }: Props) {
   useEffect(() => {
     refreshVideos()
   }, [filters])
+
+  // B-INV-5: 切换分类时清空不可见选中项，防止“幽灵选中项”被批量误删
+  useEffect(() => {
+    setSelectedIds(new Set())
+  }, [filters.category])
 
   // 返回时恢复滚动位置，并估算中心卡片序号供动画使用
   const [centerIndex, setCenterIndex] = useState<number | null>(null)
@@ -98,54 +101,21 @@ export default function HomePage({ onViewDetail, onCountsChange }: Props) {
     }
   }
 
-  const handleReCrawl = (mode: 'all' | 'selected') => {
-    const count = mode === 'selected' ? selectedIds.size : videos.length
-    if (mode === 'selected' && selectedIds.size === 0) {
-      message.warning('请先选择要抓取的视频')
-      return
-    }
-    Modal.confirm({
-      title: '批量重新抓取',
-      content: `确定要重新抓取 ${count} 个视频吗？这会更新标题、标签、封面等信息。`,
-      okText: '开始抓取',
-      cancelText: '取消',
-      onOk: async () => {
-        setReCrawling(true)
-        const ids = mode === 'selected' ? Array.from(selectedIds) : undefined
-        message.loading({ content: '正在批量抓取，请耐心等待...', key: 'reCrawl', duration: 0 })
-        try {
-          const result = await window.api.reCrawlAll(ids)
-          message.success({ content: `抓取完成：成功 ${result.success}，失败 ${result.failed}，跳过 ${result.skipped}`, key: 'reCrawl' })
-          refreshVideos()
-          if (mode === 'selected') {
-            setSelectedIds(new Set())
-            setBatchMode(false)
-          }
-        } catch (e: any) {
-          message.error({ content: '抓取失败: ' + e.message, key: 'reCrawl' })
-        } finally {
-          setReCrawling(false)
-        }
-      }
-    })
-  }
-
   const handleBatchDelete = () => {
     if (selectedIds.size === 0) {
       message.warning('请先选择要删除的视频')
       return
     }
+    const targetIds = Array.from(selectedIds)
     Modal.confirm({
       title: '确认删除',
-      content: `确定要删除选中的 ${selectedIds.size} 个视频吗？此操作不可撤销。`,
+      content: `确定要删除选中的 ${targetIds.length} 个视频吗？此操作不可撤销（已加密影片将自动解密还原后移出）。`,
       okText: '删除',
       cancelText: '取消',
       okButtonProps: { danger: true },
       onOk: async () => {
-        for (const id of selectedIds) {
-          await window.api.deleteVideo(id)
-        }
-        message.success(`已删除 ${selectedIds.size} 个视频`)
+        await window.api.deleteVideosBatch(targetIds)
+        message.success(`已删除 ${targetIds.length} 个视频`)
         setSelectedIds(new Set())
         setBatchMode(false)
         refreshVideos()
@@ -198,14 +168,6 @@ export default function HomePage({ onViewDetail, onCountsChange }: Props) {
             {filters.sortOrder === 'asc' ? <SortAscendingOutlined /> : <SortDescendingOutlined />}
           </button>
         </div>
-        <button
-          className="top-bar-btn"
-          onClick={() => batchMode ? handleReCrawl('selected') : handleReCrawl('all')}
-          disabled={reCrawling}
-          title={batchMode ? `重新抓取选中 (${selectedIds.size})` : '重新抓取全部'}
-        >
-          <SyncOutlined spin={reCrawling} />
-        </button>
         <button
           className={`top-bar-btn ${batchMode ? 'active' : ''}`}
           onClick={() => { setBatchMode(!batchMode); setSelectedIds(new Set()) }}

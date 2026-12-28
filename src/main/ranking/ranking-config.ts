@@ -5,9 +5,9 @@ const CONFIG_KEY = 'ranking_config'
 const STATE_KEY = 'ranking_sync_state'
 
 export const DEFAULT_RANKING_CONFIG: RankingConfig = {
-  relayUrl: 'http://116.205.114.200:8787',
-  relayToken: 'pCZxrparwPZwuvtzm4TUVBA-2dwXNURqs5CxisBaOcA',
-  relaySyncEnabled: true,
+  relayUrl: '',
+  relayToken: '',
+  relaySyncEnabled: false,
   localCrawlEnabled: true
 }
 

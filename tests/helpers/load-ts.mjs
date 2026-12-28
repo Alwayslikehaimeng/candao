@@ -13,13 +13,14 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
  */
 export function loadTsModule(relPath, externalMocks = {}) {
   const entry = resolve(ROOT, relPath)
-  const externals = ['electron', 'opencc-js', 'axios', ...Object.keys(externalMocks)]
+  const externals = ['electron', 'opencc-js', 'axios', 'sql.js', 'cheerio', ...Object.keys(externalMocks)]
   const result = esbuild.buildSync({
     entryPoints: [entry],
     bundle: true,
     platform: 'node',
     format: 'cjs',
     target: 'node20',
+    tsconfig: resolve(ROOT, 'tsconfig.json'),
     write: false,
     external: externals
   })
