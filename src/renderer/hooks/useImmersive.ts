@@ -4,55 +4,41 @@ import { useImmersiveStore } from '../stores/immersiveStore'
 export function useImmersive() {
   const enabled = useImmersiveStore((s) => s.enabled)
   const setLevel = useImmersiveStore((s) => s.setLevel)
-  const setSidebarHover = useImmersiveStore((s) => s.setSidebarHover)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const edgeRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
     if (!enabled) return
 
-    let lastMoveTs = 0
+    let lastActivityTs = 0
 
-    const resetTimer = () => {
-      setLevel(0)
+    const scheduleCollapse = () => {
       if (timerRef.current) clearTimeout(timerRef.current)
       timerRef.current = setTimeout(() => setLevel(1), 10000)
     }
 
-    const handleMouse = (e: MouseEvent) => {
-      if (e.clientX <= 20) {
-        setSidebarHover(true)
-        if (edgeRef.current) clearTimeout(edgeRef.current)
-      }
+    const handleActivity = () => {
+      // 自动隐藏后，主区域移动鼠标/按键/滚轮/点击不再展开，仅悬停侧边栏图标区时展开
+      if (useImmersiveStore.getState().level >= 1) return
+
       const now = Date.now()
-      if (now - lastMoveTs < 120) return
-      lastMoveTs = now
-      resetTimer()
+      if (now - lastActivityTs < 120) return
+      lastActivityTs = now
+      scheduleCollapse()
     }
 
-    const handleLeave = (e: MouseEvent) => {
-      if (e.clientX > 260) {
-        if (edgeRef.current) clearTimeout(edgeRef.current)
-        edgeRef.current = setTimeout(() => setSidebarHover(false), 300)
-      }
-    }
+    scheduleCollapse()
 
-    resetTimer()
-
-    window.addEventListener('mousemove', handleMouse, { passive: true })
-    window.addEventListener('keydown', resetTimer, { passive: true })
-    window.addEventListener('wheel', resetTimer, { passive: true })
-    window.addEventListener('click', resetTimer, { passive: true })
-    document.addEventListener('mouseleave', handleLeave)
+    window.addEventListener('mousemove', handleActivity, { passive: true })
+    window.addEventListener('keydown', handleActivity, { passive: true })
+    window.addEventListener('wheel', handleActivity, { passive: true })
+    window.addEventListener('click', handleActivity, { passive: true })
 
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current)
-      if (edgeRef.current) clearTimeout(edgeRef.current)
-      window.removeEventListener('mousemove', handleMouse)
-      window.removeEventListener('keydown', resetTimer)
-      window.removeEventListener('wheel', resetTimer)
-      window.removeEventListener('click', resetTimer)
-      document.removeEventListener('mouseleave', handleLeave)
+      window.removeEventListener('mousemove', handleActivity)
+      window.removeEventListener('keydown', handleActivity)
+      window.removeEventListener('wheel', handleActivity)
+      window.removeEventListener('click', handleActivity)
     }
-  }, [enabled, setLevel, setSidebarHover])
+  }, [enabled, setLevel])
 }
