@@ -565,7 +565,7 @@ body {
 
 .video-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
   gap: 20px;
 }
 
@@ -1406,40 +1406,7 @@ body {
 }
 
 /* ===== 响应式 ===== */
-@media (max-width: 1200px) {
-  .video-grid {
-    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-  }
-}
-
 @media (max-width: 900px) {
-  .sidebar {
-    width: 60px;
-  }
-
-  .sidebar-logo-text,
-  .sidebar-logo-sub,
-  .sidebar-section-title,
-  .sidebar-item-label,
-  .sidebar-item-count,
-  .sidebar-add-btn span {
-    display: none;
-  }
-
-  .sidebar-item {
-    justify-content: center;
-    padding: 12px;
-  }
-
-  .sidebar-add-btn {
-    padding: 10px;
-  }
-
-  .video-grid {
-    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
-    gap: 12px;
-  }
-
   .detail-body {
     flex-direction: column;
   }
