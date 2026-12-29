@@ -127,15 +127,63 @@ export interface LocalCrawlResult {
   skipped?: boolean
   windowEndUtc?: string
   itemCount?: number
+  workIds?: string[]
   message: string
+}
+
+const MAKER_ID_BATCH_SIZE = 50
+
+/**
+ * 通过 FANZA GraphQL 详情接口批量补查メーカー品番（makerContentId）。
+ * 每批最多 50 个别名，容忍个别 id 返回 null 或部分错误；网络/代理失败时静默跳过。
+ */
+export async function fetchMakerContentIds(ids: string[]): Promise<Map<string, string | null>> {
+  const result = new Map<string, string | null>()
+  const uniqueIds = Array.from(new Set(ids.map((s) => String(s || '').trim()).filter(Boolean)))
+  if (uniqueIds.length === 0) return result
+
+  const proxy = await resolveEffectiveProxy()
+
+  for (let i = 0; i < uniqueIds.length; i += MAKER_ID_BATCH_SIZE) {
+    const batch = uniqueIds.slice(i, i + MAKER_ID_BATCH_SIZE)
+    const fields = batch
+      .map((id, idx) => `a${idx}: ppvContent(id: ${JSON.stringify(id)}) { id makerContentId }`)
+      .join('\n  ')
+    const query = `query {\n  ${fields}\n}`
+
+    try {
+      const res = await httpPostJson(
+        GRAPHQL_ENDPOINT,
+        { query },
+        {
+          headers: RANKING_HEADERS,
+          timeoutMs: 20000,
+          proxy: proxy || false
+        }
+      )
+
+      const data = res.data?.data
+      if (data && typeof data === 'object') {
+        batch.forEach((reqId, idx) => {
+          const entry = data[`a${idx}`]
+          const makerContentId =
+            entry && typeof entry.makerContentId === 'string' && entry.makerContentId.trim()
+              ? entry.makerContentId.trim()
+              : null
+          result.set(reqId, makerContentId)
+        })
+      }
+    } catch (err: any) {
+      console.warn(`[FANZA榜单] 批量补查 makerContentId 失败（本批 ${batch.length} 部）:`, err?.message || err)
+    }
+  }
+
+  return result
 }
 
 /** 抓取一期 FANZA 实时榜前 100（2D AV）并入库 */
 export async function crawlFanzaRealtimeRanking(): Promise<LocalCrawlResult> {
   const proxy = await resolveEffectiveProxy()
-  if (proxy?.protocol === 'socks5') {
-    console.warn('[FANZA榜单] 当前代理为 SOCKS5，axios 仅直接支持 HTTP 代理，建议启用 HTTP 代理端口（如 7890/7897）')
-  }
 
   let windowEndUtc: string | null = null
   const workMap = new Map<string, RankingWorkRecord>()
@@ -247,6 +295,7 @@ export async function crawlFanzaRealtimeRanking(): Promise<LocalCrawlResult> {
     skipped: false,
     windowEndUtc,
     itemCount: saved.itemCount,
+    workIds: works.map((w) => w.id),
     message: `成功抓取窗口 ${windowEndUtc}，共 ${saved.itemCount} 条`
   }
 }

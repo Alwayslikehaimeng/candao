@@ -20,8 +20,10 @@ import { useThemeStore } from './stores/themeStore'
 import { useBgStore } from './stores/bgStore'
 import { useImmersiveStore } from './stores/immersiveStore'
 import { useWorkflowStore } from './stores/workflowStore'
+import { useAddQueueStore, type AddQueueTask } from './stores/addQueueStore'
 import { useImmersive } from './hooks/useImmersive'
 import BackgroundLayer from './components/BackgroundLayer'
+import AddQueueToast from './components/AddQueueToast'
 import { SidebarIcon } from './components/SidebarIcons'
 import HomePage from './pages/HomePage'
 import type { Video } from '../shared/types'
@@ -69,6 +71,7 @@ export default function App() {
   const [showAdd, setShowAdd] = useState(false)
   const [addInitialCode, setAddInitialCode] = useState<string | undefined>(undefined)
   const [addInitialUrl, setAddInitialUrl] = useState<string | undefined>(undefined)
+  const [addInitialDraft, setAddInitialDraft] = useState<AddQueueTask | null>(null)
   const [showSettings, setShowSettings] = useState(false)
   const [randomPlaying, setRandomPlaying] = useState(false)
   const [categoryCounts, setCategoryCounts] = useState<Record<string, number>>({ all: 0, av: 0, fc2: 0, other: 0 })
@@ -149,6 +152,10 @@ export default function App() {
       })
     initWorkflow()
     loadCategoryCounts()
+    useAddQueueStore.getState().setOnVideoAdded(() => {
+      refreshVideos()
+      loadCategoryCounts()
+    })
     let refreshTimer: number | null = null
     const unsubVideo = window.api.onWorkflowVideoUpdated(() => {
       if (refreshTimer !== null) window.clearTimeout(refreshTimer)
@@ -159,6 +166,7 @@ export default function App() {
       }, 250)
     })
     return () => {
+      useAddQueueStore.getState().setOnVideoAdded(null)
       if (refreshTimer !== null) window.clearTimeout(refreshTimer)
       unsubVideo()
     }
@@ -388,6 +396,7 @@ export default function App() {
             onClick={() => {
               setAddInitialCode(undefined)
               setAddInitialUrl(undefined)
+              setAddInitialDraft(null)
               setShowAdd(true)
             }}
             title={sidebarCollapsed ? '添加视频' : undefined}
@@ -434,6 +443,7 @@ export default function App() {
                   setCurrentPage('detail')
                 }}
                 onAddToLibrary={(code, url) => {
+                  setAddInitialDraft(null)
                   setAddInitialCode(code)
                   setAddInitialUrl(url)
                   setShowAdd(true)
@@ -449,10 +459,12 @@ export default function App() {
               open={showAdd}
               initialCode={addInitialCode}
               initialUrl={addInitialUrl}
+              initialDraft={addInitialDraft}
               onClose={() => {
                 setShowAdd(false)
                 setAddInitialCode(undefined)
                 setAddInitialUrl(undefined)
+                setAddInitialDraft(null)
               }}
               onRefresh={() => { refreshVideos(); loadCategoryCounts() }}
             />
@@ -463,6 +475,15 @@ export default function App() {
             <SettingsModal open={showSettings} onClose={() => setShowSettings(false)} />
           </Suspense>
         )}
+        <AddQueueToast
+          onManualFallback={(task) => {
+            useAddQueueStore.getState().removeTask(task.id)
+            setAddInitialCode(undefined)
+            setAddInitialUrl(undefined)
+            setAddInitialDraft(task)
+            setShowAdd(true)
+          }}
+        />
       </div>
     </>
   )

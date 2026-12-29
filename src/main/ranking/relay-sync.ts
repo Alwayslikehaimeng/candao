@@ -2,7 +2,12 @@ import { httpGetBuffer, httpGetJson } from '../utils/http'
 import { createHash } from 'crypto'
 import { gunzipSync } from 'zlib'
 import { getRankingConfig, getPersistedRankingState, updatePersistedRankingState } from './ranking-config'
-import { getRankingDbStats, mergeRelayPackage, type RelayPackageData } from '../database/ranking-db'
+import {
+  getRankingDbStats,
+  mergeRelayPackage,
+  needsMakerIdRelayBackfill,
+  type RelayPackageData
+} from '../database/ranking-db'
 
 interface RelayManifest {
   generated_at: string
@@ -62,10 +67,12 @@ export async function syncFromRelayServer(force = false): Promise<RelaySyncResul
 
     const prevState = getPersistedRankingState()
     const stats = getRankingDbStats()
+    const needMakerBackfill = needsMakerIdRelayBackfill()
 
-    // 比对 generated_at 和 sha256，若未变化且本地已有数据则跳过下载
+    // 比对 generated_at 和 sha256，若未变化且本地已有数据且无需回填 maker_id 则跳过下载
     if (
       !force &&
+      !needMakerBackfill &&
       stats.totalSnapshots > 0 &&
       prevState.lastManifestGeneratedAt === manifest.generated_at &&
       prevState.lastManifestSha256 === manifest.sha256

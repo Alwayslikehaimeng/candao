@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { message, Input } from 'antd'
 import { SearchOutlined, LinkOutlined, SyncOutlined, FolderOpenOutlined, ThunderboltOutlined } from '@ant-design/icons'
-import { useWorkflowStore } from '../stores/workflowStore'
+import { useAddQueueStore, type AddQueueTask } from '../stores/addQueueStore'
 
 function hasChineseSubtitleOrAudioMarker(fileName: string): boolean {
   const stem = fileName.replace(/\.[^.]+$/, '')
@@ -14,13 +14,13 @@ interface Props {
   onRefresh: () => void
   initialCode?: string
   initialUrl?: string
+  initialDraft?: AddQueueTask | null
 }
 
-export default function AddVideoModal({ open, onClose, onRefresh, initialCode, initialUrl }: Props) {
-  const [category, setCategory] = useState<string>('av')
+export default function AddVideoModal({ open, onClose, initialCode, initialUrl, initialDraft }: Props) {
+  const [category, setCategory] = useState<'av' | 'fc2' | 'other'>('av')
   const [code, setCode] = useState('')
   const [filePath, setFilePath] = useState('')
-  const [loading, setLoading] = useState(false)
 
   // 手动编辑字段
   const [title, setTitle] = useState('')
@@ -39,11 +39,27 @@ export default function AddVideoModal({ open, onClose, onRefresh, initialCode, i
   const [defaultAutoSubtitle, setDefaultAutoSubtitle] = useState(true)
   const [autoSubtitle, setAutoSubtitle] = useState(true)
   const [autoSkipReason, setAutoSkipReason] = useState<string | null>(null)
-  const enqueueWorkflow = useWorkflowStore((s) => s.enqueue)
+  const enqueueAddTask = useAddQueueStore((s) => s.enqueue)
   const mouseDownOnOverlay = useRef(false)
 
   useEffect(() => {
     if (open) {
+      if (initialDraft) {
+        setCategory(initialDraft.category)
+        setCode(initialDraft.code)
+        setFilePath(initialDraft.filePath)
+        setSourceUrl(initialDraft.sourceUrl || '')
+        setTitle(initialDraft.title || '')
+        setActors(initialDraft.actors.join(', '))
+        setTags(initialDraft.tags.join(', '))
+        setAutoSubtitle(initialDraft.autoSubtitle)
+        setAutoSkipReason(null)
+        setShowFallback(Boolean(initialDraft.needsFallback))
+        setSkipFetch(Boolean(initialDraft.needsFallback || initialDraft.skipFetch))
+        setCustomUrl(initialDraft.sourceUrl || '')
+        return
+      }
+
       const nextCat = initialCode ? 'av' : category
       if (initialCode) {
         setCategory('av')
@@ -67,11 +83,11 @@ export default function AddVideoModal({ open, onClose, onRefresh, initialCode, i
         })
         .catch(() => {})
     }
-  }, [open, initialCode, initialUrl])
+  }, [open, initialCode, initialUrl, initialDraft])
 
   if (!open) return null
 
-  const handleSelectCategory = (nextCat: string) => {
+  const handleSelectCategory = (nextCat: 'av' | 'fc2' | 'other') => {
     setCategory(nextCat)
     setSkipFetch(false)
     if (nextCat === 'other') {
@@ -153,7 +169,14 @@ export default function AddVideoModal({ open, onClose, onRefresh, initialCode, i
     }
   }
 
-  const handleOk = async () => {
+  const splitStr = (s: string) => s ? s.split(',').map(i => i.trim()).filter(Boolean) : []
+
+  const resetForm = () => {
+    setCode(''); setFilePath(''); setTitle(''); setActors(''); setTags(''); setSourceUrl('')
+    setSkipFetch(false); setShowFallback(false); setCustomUrl('')
+  }
+
+  const submitToQueue = (keepOpen: boolean) => {
     if (!code.trim()) {
       message.warning('请输入番号')
       return
@@ -163,113 +186,29 @@ export default function AddVideoModal({ open, onClose, onRefresh, initialCode, i
       return
     }
 
-    setLoading(true)
-    try {
-      // 提取视频基础信息
-      let videoInfo: any = {}
-      try {
-        const probe = await window.api.probeVideo(filePath)
-        if (probe.success && probe.data) videoInfo = probe.data
-      } catch { /* 忽略 */ }
+    const added = enqueueAddTask({
+      category,
+      code: code.trim(),
+      filePath: filePath.trim(),
+      sourceUrl: sourceUrl.trim(),
+      skipFetch,
+      title: title.trim(),
+      actors: splitStr(actors),
+      tags: splitStr(tags),
+      autoSubtitle
+    })
 
-      // 如果不是"其他"分类且未跳过抓取，尝试爬取
-      if (category !== 'other' && !skipFetch) {
-        message.loading({ content: '正在抓取信息...', key: 'crawl' })
-        let result: any
-        if (sourceUrl.trim()) {
-          // 用户提供了网址，按网址爬取
-          result = await window.api.fetchFromUrl(sourceUrl.trim())
-        } else {
-          result = category === 'fc2'
-            ? await window.api.fetchFc2(code)
-            : await window.api.fetchAv(code)
-        }
+    if (!added) return
 
-        if (result.success && result.data) {
-          const d = result.data
-          const video = await window.api.createVideo({
-            code, category, file_path: filePath,
-            title: d.title || title || code,
-            rating: d.rating,
-            release_date: d.release_date,
-            duration: d.duration || videoInfo.duration,
-            resolution: videoInfo.resolution,
-            maker: d.maker,
-            director: d.director,
-            series: d.series,
-            label: d.label,
-            video_type: d.video_type,
-            product_code: d.product_code,
-            description: d.description,
-            fanza_url: d.fanza_url,
-            actors: d.actors.length > 0 ? d.actors : splitStr(actors),
-            tags: d.tags.length > 0 ? d.tags : splitStr(tags),
-            file_size: videoInfo.file_size,
-            frame_rate: videoInfo.frame_rate
-          })
-          if (d.cover_url) {
-            message.loading({ content: '正在下载封面...', key: 'crawl' })
-            await window.api.downloadImages(video.id, d.cover_url, d.sample_image_urls)
-          }
-          let subMsg = ''
-          if (autoSubtitle) {
-            const enq = await enqueueWorkflow([video.id])
-            subMsg = enq.skippedExistingCount > 0 ? '（已检测到本地字幕，自动跳过）' : '，已自动加入字幕队列'
-          }
-          message.success({
-            content: `添加成功${subMsg}`,
-            key: 'crawl'
-          })
-          resetAndClose()
-          return
-        } else {
-          // 抓取失败，显示备选方案
-          message.warning({ content: '自动抓取失败，请选择备选方案', key: 'crawl' })
-          setShowFallback(true)
-          setSkipFetch(true)
-          setLoading(false)
-          return
-        }
-      }
-
-      // 手动模式或其他分类
-      const created = await window.api.createVideo({
-        code, category, file_path: filePath,
-        title: title || code,
-        duration: videoInfo.duration,
-        resolution: videoInfo.resolution,
-        actors: splitStr(actors),
-        tags: splitStr(tags),
-        file_size: videoInfo.file_size,
-        frame_rate: videoInfo.frame_rate
-      })
-
-      let subMsg = ''
-      if (autoSubtitle) {
-        const enq = await enqueueWorkflow([created.id])
-        subMsg = enq.skippedExistingCount > 0 ? '（已检测到本地字幕，自动跳过）' : '，已自动加入字幕队列'
-      }
-      message.success(`添加成功${subMsg}`)
-      resetAndClose()
-    } catch (e: any) {
-      message.error('添加失败: ' + e.message)
-    } finally {
-      setLoading(false)
+    message.info(`${code.trim()} 已加入后台入库队列`)
+    resetForm()
+    if (!keepOpen) {
+      onClose()
     }
   }
 
-  const splitStr = (s: string) => s ? s.split(',').map(i => i.trim()).filter(Boolean) : []
-
-  const resetAndClose = () => {
-    setCode(''); setFilePath(''); setTitle(''); setActors(''); setTags(''); setSourceUrl('')
-    setSkipFetch(false); setLoading(false); setShowFallback(false); setCustomUrl('')
-    onRefresh(); onClose()
-  }
-
   const handleClose = () => {
-    if (loading || fetchingFallback) return
-    setCode(''); setFilePath(''); setTitle(''); setActors(''); setTags(''); setSourceUrl('')
-    setSkipFetch(false); setLoading(false); setShowFallback(false); setCustomUrl('')
+    resetForm()
     onClose()
   }
 
@@ -422,8 +361,15 @@ export default function AddVideoModal({ open, onClose, onRefresh, initialCode, i
         </div>
         <div className="modal-footer">
           <button className="btn-succubus btn-succubus-ghost" onClick={handleClose}>取消</button>
-          <button className="btn-succubus btn-succubus-primary" onClick={handleOk} disabled={loading}>
-            {loading ? '处理中...' : (skipFetch ? '跳过抓取，直接添加' : '添加')}
+          <button
+            className="btn-succubus btn-succubus-secondary"
+            onClick={() => submitToQueue(true)}
+            title="加入后台队列后清空表单，方便继续添加下一部"
+          >
+            添加并继续
+          </button>
+          <button className="btn-succubus btn-succubus-primary" onClick={() => submitToQueue(false)}>
+            {skipFetch ? '跳过抓取，后台添加' : '后台添加'}
           </button>
         </div>
       </div>

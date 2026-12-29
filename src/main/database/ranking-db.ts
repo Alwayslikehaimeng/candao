@@ -24,6 +24,7 @@ import type {
 
 export interface RankingWorkRecord {
   id: string
+  makerId?: string | null
   title: string
   actresses: string[]
   genres: string[]
@@ -54,6 +55,7 @@ export interface RelayPackageData {
     string,
     {
       title?: string
+      makerId?: string | null
       actresses?: string[]
       genres?: string[]
       packageMedium?: string
@@ -101,15 +103,11 @@ export function normalizeVideoCode(raw: string): string {
   return cleaned.replace(/([a-z]+)0+(\d+)/g, '$1$2')
 }
 
-/** 将 FANZA content id（如 snos00313）美化为可读番号（如 SNOS-313） */
-export function formatDisplayCode(id: string): string {
-  const m = (id || '').trim().match(/^([a-zA-Z]+)(\d+)([a-zA-Z]*)$/)
-  if (!m) return (id || '').toUpperCase()
-  const prefix = m[1].toUpperCase()
-  const numInt = parseInt(m[2], 10)
-  const numStr = Number.isFinite(numInt) ? String(numInt).padStart(3, '0') : m[2]
-  const suffix = m[3] ? m[3].toUpperCase() : ''
-  return `${prefix}-${numStr}${suffix}`
+/** 番号显示一律优先メーカー品番；查不到时回退显示配信 id，绝不编造 */
+export function formatDisplayCode(id: string, makerId?: string | null): string {
+  const maker = typeof makerId === 'string' ? makerId.trim() : ''
+  if (maker) return maker
+  return (id || '').trim()
 }
 
 /** 将 UTC ISO 时间转为北京时间 Date（用 UTC getter 读取北京年月日时分） */
@@ -221,14 +219,26 @@ export function saveLocalRankingSnapshot(
     )
 
     const workStmt = db.prepare(`
-      INSERT OR REPLACE INTO ranking_works
-      (id, title, actresses, genres, package_medium, package_large, url, exclusive, release_status)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO ranking_works
+      (id, maker_id, title, actresses, genres, package_medium, package_large, url, exclusive, release_status)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        maker_id = COALESCE(NULLIF(TRIM(excluded.maker_id), ''), ranking_works.maker_id),
+        title = excluded.title,
+        actresses = excluded.actresses,
+        genres = excluded.genres,
+        package_medium = excluded.package_medium,
+        package_large = excluded.package_large,
+        url = excluded.url,
+        exclusive = excluded.exclusive,
+        release_status = excluded.release_status
     `)
     try {
       for (const w of works) {
+        const makerId = typeof w.makerId === 'string' && w.makerId.trim() ? w.makerId.trim() : null
         workStmt.run([
           w.id,
+          makerId,
           w.title,
           JSON.stringify(w.actresses || []),
           JSON.stringify(w.genres || []),
@@ -390,17 +400,29 @@ export function mergeRelayPackage(pkg: RelayPackageData): {
       db.run('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', [TITLE_CLEANUP_META_KEY, '1'])
     }
 
-    // 1. works upsert
+    // 1. works upsert（回填已有作品的 maker_id；中转包 makerId 为 null 时不覆盖本地已有非空 maker_id）
     const workStmt = db.prepare(`
-      INSERT OR REPLACE INTO ranking_works
-      (id, title, actresses, genres, package_medium, package_large, url, exclusive, release_status)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO ranking_works
+      (id, maker_id, title, actresses, genres, package_medium, package_large, url, exclusive, release_status)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        maker_id = COALESCE(NULLIF(TRIM(excluded.maker_id), ''), ranking_works.maker_id),
+        title = excluded.title,
+        actresses = excluded.actresses,
+        genres = excluded.genres,
+        package_medium = excluded.package_medium,
+        package_large = excluded.package_large,
+        url = excluded.url,
+        exclusive = excluded.exclusive,
+        release_status = excluded.release_status
     `)
     try {
       for (const [id, w] of Object.entries(pkg.works || {})) {
         if (!id || !w) continue
+        const makerId = typeof w.makerId === 'string' && w.makerId.trim() ? w.makerId.trim() : null
         workStmt.run([
           id,
+          makerId,
           w.title || '',
           JSON.stringify(Array.isArray(w.actresses) ? w.actresses : []),
           JSON.stringify(Array.isArray(w.genres) ? w.genres : []),
@@ -498,6 +520,86 @@ export function mergeRelayPackage(pkg: RelayPackageData): {
     addedTranslations,
     removedBadTranslations: cleanup.rows.length
   }
+}
+
+/** 判断是否需要强制拉一次中转包来回填历史作品的 maker_id（升级加列后老数据 maker_id 全为空） */
+export function needsMakerIdRelayBackfill(): boolean {
+  const row = queryOne(`
+    SELECT
+      COUNT(*) AS total,
+      SUM(CASE WHEN maker_id IS NOT NULL AND TRIM(maker_id) != '' THEN 1 ELSE 0 END) AS filled
+    FROM ranking_works
+  `)
+  const total = Number(row?.total || 0)
+  const filled = Number(row?.filled || 0)
+  return total > 0 && filled === 0
+}
+
+/** 获取缺少 maker_id 的作品配信 id 列表（优先最近出现在榜单中的作品） */
+export function getWorkIdsMissingMakerId(targetIds?: string[], limit = 200): string[] {
+  if (Array.isArray(targetIds)) {
+    const unique = Array.from(new Set(targetIds.map((s) => String(s || '').trim()).filter(Boolean)))
+    if (unique.length === 0) return []
+    const missing: string[] = []
+    const CHUNK = 400
+    for (let i = 0; i < unique.length; i += CHUNK) {
+      const chunk = unique.slice(i, i + CHUNK)
+      const placeholders = chunk.map(() => '?').join(',')
+      const rows = queryAll(
+        `SELECT id FROM ranking_works
+         WHERE id IN (${placeholders}) AND (maker_id IS NULL OR TRIM(maker_id) = '')`,
+        chunk
+      )
+      for (const r of rows) missing.push(String(r.id))
+    }
+    return missing.slice(0, limit)
+  }
+
+  const rows = queryAll(
+    `SELECT w.id
+     FROM ranking_works w
+     LEFT JOIN (
+       SELECT work_id, MAX(window_end_utc) AS last_seen
+       FROM ranking_items
+       GROUP BY work_id
+     ) li ON li.work_id = w.id
+     WHERE w.maker_id IS NULL OR TRIM(w.maker_id) = ''
+     ORDER BY li.last_seen DESC, w.id ASC
+     LIMIT ?`,
+    [limit]
+  )
+  return rows.map((r) => String(r.id))
+}
+
+/** 批量回写补查到的 maker_id（仅写入非空值） */
+export function updateWorkMakerIds(updates: { id: string; makerId: string }[]): number {
+  const valid = updates
+    .map((u) => ({ id: String(u.id || '').trim(), makerId: String(u.makerId || '').trim() }))
+    .filter((u) => u.id && u.makerId)
+  if (valid.length === 0) return 0
+
+  const db = getDb()
+  let updated = 0
+  db.run('BEGIN TRANSACTION')
+  try {
+    const stmt = db.prepare('UPDATE ranking_works SET maker_id = ? WHERE id = ?')
+    try {
+      for (const item of valid) {
+        stmt.run([item.makerId, item.id])
+        if (db.getRowsModified() > 0) updated++
+      }
+    } finally {
+      stmt.free()
+    }
+    db.run('COMMIT')
+    if (updated > 0) saveDatabase()
+  } catch (err) {
+    try {
+      db.run('ROLLBACK')
+    } catch {}
+    throw err
+  }
+  return updated
 }
 
 /** 批量写入翻译补全结果（不覆盖已有记录） */
@@ -608,12 +710,13 @@ function loadWorkViews(
     const rows = queryAll(`SELECT * FROM ranking_works WHERE id IN (${placeholders})`, chunk)
     for (const r of rows) {
       const id = String(r.id)
+      const makerId = r.maker_id && String(r.maker_id).trim() ? String(r.maker_id).trim() : null
       const title = String(r.title || '')
       const actresses = parseJsonArray(r.actresses)
       const genres = parseJsonArray(r.genres)
 
       // 标题优先按作品 id 查，其次按日文原题查；不合格译文已由 loadTranslationsMap 过滤掉
-      const titleZh = title ? transMap.title.get(id) || transMap.title.get(title) || null : null
+      const titleZh = transMap.title.get(id) || (title ? transMap.title.get(title) : null) || null
       if (title && !titleZh) missingTitles.add(title)
 
       const actressesZh = actresses.map((a) => {
@@ -632,12 +735,16 @@ function loadWorkViews(
         return g
       })
 
-      const norm = normalizeVideoCode(id)
-      const libraryVideoId = libMap.get(norm) ?? null
+      // 已入库比对优先用 makerId 归一化比对，未命中或为空时回退配信 id
+      const libraryVideoId =
+        (makerId ? libMap.get(normalizeVideoCode(makerId)) : undefined) ??
+        libMap.get(normalizeVideoCode(id)) ??
+        null
 
       views.set(id, {
         id,
-        displayCode: formatDisplayCode(id),
+        makerId,
+        displayCode: formatDisplayCode(id, makerId),
         title,
         titleZh,
         actresses,
@@ -667,7 +774,8 @@ function loadWorkViews(
 function makeFallbackWorkView(id: string, libMap: Map<string, number>): RankingWorkView {
   return {
     id,
-    displayCode: formatDisplayCode(id),
+    makerId: null,
+    displayCode: formatDisplayCode(id, null),
     title: id,
     titleZh: null,
     actresses: [],

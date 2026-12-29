@@ -376,6 +376,7 @@ export interface RankingSyncStatus {
 
 export interface RankingWorkView {
   id: string
+  makerId: string | null
   displayCode: string
   title: string
   titleZh: string | null

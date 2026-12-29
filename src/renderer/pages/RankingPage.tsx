@@ -89,12 +89,31 @@ function getRankBadgeClass(rank: number): string {
   return 'ranking-rank-badge'
 }
 
+function normalizeCodeForSearch(raw: string): string {
+  const compact = (raw || '').toLowerCase().replace(/[\s\-_]+/g, '')
+  return compact.replace(/([a-z]+)0+(\d+)/g, '$1$2')
+}
+
 function matchesKeyword(work: RankingWorkView, kw: string): boolean {
   if (!kw) return true
   const q = kw.trim().toLowerCase()
   if (!q) return true
   if (work.id.toLowerCase().includes(q)) return true
   if (work.displayCode.toLowerCase().includes(q)) return true
+  if (work.makerId && work.makerId.toLowerCase().includes(q)) return true
+
+  // 番号宽松匹配：大小写不敏感、连字符/下划线可有可无、数字前导零等价（如 SNOS-377 / snos377 / snos00377）
+  const qCompact = q.replace(/[\s\-_]+/g, '')
+  const qNorm = normalizeCodeForSearch(q)
+  if (qCompact) {
+    const codeCandidates = [work.id, work.displayCode, work.makerId || ''].filter(Boolean)
+    for (const c of codeCandidates) {
+      const cCompact = c.toLowerCase().replace(/[\s\-_]+/g, '')
+      if (cCompact.includes(qCompact)) return true
+      if (qNorm && normalizeCodeForSearch(c).includes(qNorm)) return true
+    }
+  }
+
   if (work.title.toLowerCase().includes(q)) return true
   if (work.titleZh && work.titleZh.toLowerCase().includes(q)) return true
   if (work.actresses.some((a) => a.toLowerCase().includes(q))) return true

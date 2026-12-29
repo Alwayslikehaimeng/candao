@@ -16,7 +16,7 @@ import {
   statSync
 } from 'fs'
 
-const SCHEMA_VERSION = 5
+const SCHEMA_VERSION = 6
 const SQLITE_MAGIC = Buffer.from('SQLite format 3\0', 'ascii')
 
 let db: Database
@@ -324,6 +324,7 @@ export async function initDatabase(): Promise<void> {
   db.run(`
     CREATE TABLE IF NOT EXISTS ranking_works (
       id TEXT PRIMARY KEY,
+      maker_id TEXT,
       title TEXT,
       actresses TEXT,
       genres TEXT,
@@ -334,6 +335,7 @@ export async function initDatabase(): Promise<void> {
       release_status TEXT
     )
   `)
+  addColumnIfNotExists('ranking_works', 'maker_id', 'TEXT')
   db.run(`
     CREATE TABLE IF NOT EXISTS ranking_translations (
       kind TEXT,

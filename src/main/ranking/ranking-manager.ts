@@ -5,10 +5,19 @@ import {
   getPersistedRankingState,
   updatePersistedRankingState
 } from './ranking-config'
-import { crawlFanzaRealtimeRanking, type LocalCrawlResult } from './fanza-ranking-crawler'
+import {
+  crawlFanzaRealtimeRanking,
+  fetchMakerContentIds,
+  type LocalCrawlResult
+} from './fanza-ranking-crawler'
 import { syncFromRelayServer, type RelaySyncResult } from './relay-sync'
 import { rankingTranslator } from './ranking-translator'
-import { getRankingDbStats, getLatestRealtimeSnapshot } from '../database/ranking-db'
+import {
+  getRankingDbStats,
+  getLatestRealtimeSnapshot,
+  getWorkIdsMissingMakerId,
+  updateWorkMakerIds
+} from '../database/ranking-db'
 import type { RankingConfig, RankingSyncStatus, RealtimeRankingReport } from '../../shared/types'
 
 const RELAY_SYNC_INTERVAL_MS = 6 * 60 * 60 * 1000 // 6 小时
@@ -39,6 +48,8 @@ class RankingManager {
   private syncTimer: NodeJS.Timeout | null = null
   private syncing = false
   private crawling = false
+  private backfillingMakerIds = false
+  private missingMakerIdNullCache = new Set<string>()
   private activeCrawlPromise: Promise<LocalCrawlResult> | null = null
   private lastLiveCrawlAt = 0
   private lastLiveOk = false
@@ -172,6 +183,9 @@ class RankingManager {
     this.broadcastUpdate()
     try {
       const res = await syncFromRelayServer(force)
+      if (res.success) {
+        this.scheduleMakerIdBackfill()
+      }
       return res
     } finally {
       this.syncing = false
@@ -202,6 +216,7 @@ class RankingManager {
           if (!res.skipped) {
             console.log(`[FANZA榜单] ${res.message}`)
           }
+          this.scheduleMakerIdBackfill(res.workIds)
         } else {
           this.lastLiveOk = false
           this.lastLiveError = res.message
@@ -254,6 +269,41 @@ class RankingManager {
     const { report, missing } = getLatestRealtimeSnapshot({ isLive, fallbackError })
     rankingTranslator.enqueueMissing(missing)
     return report
+  }
+
+  /** 异步补齐缺少 maker_id 的作品メーカー品番（不阻塞榜单渲染与抓取返回） */
+  scheduleMakerIdBackfill(targetIds?: string[]): void {
+    if (this.stopped || this.backfillingMakerIds) return
+    this.backfillingMakerIds = true
+    ;(async () => {
+      try {
+        const missingIds = getWorkIdsMissingMakerId(targetIds, 200).filter(
+          (id) => !this.missingMakerIdNullCache.has(id)
+        )
+        if (missingIds.length === 0) return
+
+        const fetched = await fetchMakerContentIds(missingIds)
+        const updates: { id: string; makerId: string }[] = []
+        for (const [id, makerId] of fetched.entries()) {
+          if (makerId) {
+            updates.push({ id, makerId })
+          } else {
+            this.missingMakerIdNullCache.add(id)
+          }
+        }
+        if (updates.length > 0) {
+          const count = updateWorkMakerIds(updates)
+          if (count > 0) {
+            console.log(`[FANZA榜单] 已异步补齐 ${count} 部作品的メーカー品番`)
+            this.broadcastUpdate()
+          }
+        }
+      } catch (err: any) {
+        console.warn('[FANZA榜单] 异步补齐メーカー品番异常:', err?.message || err)
+      } finally {
+        this.backfillingMakerIds = false
+      }
+    })()
   }
 
   getStatus(): RankingSyncStatus {
