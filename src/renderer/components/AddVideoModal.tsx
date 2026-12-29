@@ -369,7 +369,7 @@ export default function AddVideoModal({ open, onClose, initialCode, initialUrl, 
             添加并继续
           </button>
           <button className="btn-succubus btn-succubus-primary" onClick={() => submitToQueue(false)}>
-            {skipFetch ? '跳过抓取，后台添加' : '后台添加'}
+            {skipFetch ? '跳过抓取，直接添加' : '添加'}
           </button>
         </div>
       </div>
