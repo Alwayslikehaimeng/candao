@@ -83,7 +83,7 @@ export default function App() {
   const sidebarAddBtnRef = useRef<HTMLButtonElement>(null)
   const prevAutoCollapsedRef = useRef<boolean | null>(null)
   const linksAutoHideTimerRef = useRef<number | null>(null)
-  const sidebarLeaveTimerRef = useRef<number | null>(null)
+  const sidebarHoverTimerRef = useRef<number | null>(null)
 
   const linksExpanded = linksManualOpen !== null ? linksManualOpen : !linksAutoCollapsed
 
@@ -168,7 +168,7 @@ export default function App() {
     })
     return () => {
       useAddQueueStore.getState().setOnVideoAdded(null)
-      if (sidebarLeaveTimerRef.current !== null) window.clearTimeout(sidebarLeaveTimerRef.current)
+      if (sidebarHoverTimerRef.current !== null) window.clearTimeout(sidebarHoverTimerRef.current)
       if (refreshTimer !== null) window.clearTimeout(refreshTimer)
       unsubVideo()
     }
@@ -254,20 +254,22 @@ export default function App() {
           ref={sidebarRef}
           className={`sidebar ${sidebarCollapsed ? 'collapsed' : ''}`}
           onMouseEnter={() => {
-            if (sidebarLeaveTimerRef.current !== null) {
-              window.clearTimeout(sidebarLeaveTimerRef.current)
-              sidebarLeaveTimerRef.current = null
+            if (sidebarHoverTimerRef.current !== null) {
+              window.clearTimeout(sidebarHoverTimerRef.current)
             }
-            useImmersiveStore.getState().setSidebarHover(true)
+            sidebarHoverTimerRef.current = window.setTimeout(() => {
+              sidebarHoverTimerRef.current = null
+              useImmersiveStore.getState().setSidebarHover(true)
+            }, 90)
           }}
           onMouseLeave={() => {
-            if (sidebarLeaveTimerRef.current !== null) {
-              window.clearTimeout(sidebarLeaveTimerRef.current)
+            if (sidebarHoverTimerRef.current !== null) {
+              window.clearTimeout(sidebarHoverTimerRef.current)
             }
-            sidebarLeaveTimerRef.current = window.setTimeout(() => {
-              sidebarLeaveTimerRef.current = null
+            sidebarHoverTimerRef.current = window.setTimeout(() => {
+              sidebarHoverTimerRef.current = null
               useImmersiveStore.getState().setSidebarHover(false)
-            }, 450)
+            }, 160)
           }}
         >
           <div ref={sidebarLogoRef} className="sidebar-logo">
