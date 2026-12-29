@@ -724,7 +724,7 @@ export default function SettingsModal({ open, onClose }: Props) {
                 />
                 <div>
                   <span style={{ color: 'var(--candao-text)', fontSize: 13 }}>启用沉浸模式</span>
-                  <div style={{ fontSize: 11, color: 'var(--candao-text-muted)', marginTop: 2 }}>无操作时自动收缩侧边栏，悬停在侧边栏图标上时展开</div>
+                  <div style={{ fontSize: 11, color: 'var(--candao-text-muted)', marginTop: 2 }}>侧边栏默认保持收起，仅在鼠标悬停时展开</div>
                 </div>
               </label>
 

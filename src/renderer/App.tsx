@@ -83,6 +83,7 @@ export default function App() {
   const sidebarAddBtnRef = useRef<HTMLButtonElement>(null)
   const prevAutoCollapsedRef = useRef<boolean | null>(null)
   const linksAutoHideTimerRef = useRef<number | null>(null)
+  const sidebarLeaveTimerRef = useRef<number | null>(null)
 
   const linksExpanded = linksManualOpen !== null ? linksManualOpen : !linksAutoCollapsed
 
@@ -167,6 +168,7 @@ export default function App() {
     })
     return () => {
       useAddQueueStore.getState().setOnVideoAdded(null)
+      if (sidebarLeaveTimerRef.current !== null) window.clearTimeout(sidebarLeaveTimerRef.current)
       if (refreshTimer !== null) window.clearTimeout(refreshTimer)
       unsubVideo()
     }
@@ -251,8 +253,22 @@ export default function App() {
         <aside
           ref={sidebarRef}
           className={`sidebar ${sidebarCollapsed ? 'collapsed' : ''}`}
-          onMouseEnter={() => useImmersiveStore.getState().setSidebarHover(true)}
-          onMouseLeave={() => useImmersiveStore.getState().setSidebarHover(false)}
+          onMouseEnter={() => {
+            if (sidebarLeaveTimerRef.current !== null) {
+              window.clearTimeout(sidebarLeaveTimerRef.current)
+              sidebarLeaveTimerRef.current = null
+            }
+            useImmersiveStore.getState().setSidebarHover(true)
+          }}
+          onMouseLeave={() => {
+            if (sidebarLeaveTimerRef.current !== null) {
+              window.clearTimeout(sidebarLeaveTimerRef.current)
+            }
+            sidebarLeaveTimerRef.current = window.setTimeout(() => {
+              sidebarLeaveTimerRef.current = null
+              useImmersiveStore.getState().setSidebarHover(false)
+            }, 450)
+          }}
         >
           <div ref={sidebarLogoRef} className="sidebar-logo">
             {sidebarCollapsed ? (
