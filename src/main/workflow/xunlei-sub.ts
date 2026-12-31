@@ -18,10 +18,17 @@ import {
   prefilterCandidate,
   type XunleiRawItem
 } from './subtitle-filter'
+import {
+  findAlassExecutable,
+  syncSubtitleWithAlass,
+  type SyncSubtitleFn
+} from './subtitle-sync'
 
 const XUNLEI_API = 'https://api-shoulei-ssl.xunlei.com/oracle/subtitle'
-const MAX_DOWNLOAD_CANDIDATES = 5
+const MAX_DOWNLOAD_CANDIDATES = 8
 const EARLY_STOP_PASS_COUNT = 3
+const MAX_SYNC_ATTEMPTS = 2
+const MAX_SYNC_DIFF_SEC = 180
 const MAX_SUBTITLE_BYTES = 5 * 1024 * 1024
 const API_TIMEOUT_MS = 8000
 const DOWNLOAD_TIMEOUT_MS = 10000
@@ -36,6 +43,7 @@ export type XunleiPrecheckResult =
       outputPath: string
       matchType: 'cid' | 'name'
       durDiffSec: number | null
+      syncShiftSec?: number | null
       cueCount: number
       removedAdCount: number
       convertedTraditional: boolean
@@ -119,12 +127,15 @@ export async function runXunleiSubtitlePrecheck(
     signal?: AbortSignal
     onLog?: (line: string) => void
     httpGet?: HttpGetFn
+    syncSubtitle?: SyncSubtitleFn
     extraFfprobeDirs?: string[]
   }
 ): Promise<XunleiPrecheckResult> {
   const signal = options?.signal
   const onLog = options?.onLog
   const httpGet: HttpGetFn = options?.httpGet || httpGetWithDirectFallback
+  const syncEnabled = Boolean(options?.syncSubtitle || findAlassExecutable(options?.extraFfprobeDirs))
+  const syncSubtitle: SyncSubtitleFn = options?.syncSubtitle || syncSubtitleWithAlass
 
   if (!existsSync(video.file_path)) {
     return { hit: false, reason: '视频文件不存在' }
@@ -207,34 +218,43 @@ export async function runXunleiSubtitlePrecheck(
     return { hit: false, reason: '迅雷字幕库未检索到任何候选' }
   }
 
-  // 第 1~2A 层初筛并排序
-  const prefiltered: XunleiRawItem[] = []
+  // 第 1~2A 层初筛并分为两档：精确匹配优先，声学对轴候选兜底
+  const exactCandidates: XunleiRawItem[] = []
+  const syncCandidates: XunleiRawItem[] = []
   let lastRejectReason = ''
   for (const item of allItems) {
-    const pf = prefilterCandidate(item, video.code, filename, videoDurationSec)
+    const pf = prefilterCandidate(
+      item,
+      video.code,
+      filename,
+      videoDurationSec,
+      syncEnabled ? { allowSyncDiffSec: MAX_SYNC_DIFF_SEC } : undefined
+    )
     if (pf.ok) {
-      prefiltered.push(item)
+      if (pf.needsSync) syncCandidates.push(item)
+      else exactCandidates.push(item)
     } else {
       lastRejectReason = pf.reason
     }
   }
 
-  if (prefiltered.length === 0) {
+  if (exactCandidates.length === 0 && syncCandidates.length === 0) {
     return {
       hit: false,
       reason: `检索到 ${allItems.length} 条但均未通过身份/时长初筛（如：${lastRejectReason}）`
     }
   }
 
-  prefiltered.sort((a, b) => {
+  const sortByClosest = (a: XunleiRawItem, b: XunleiRawItem) => {
     if (a.matchType !== b.matchType) return a.matchType === 'cid' ? -1 : 1
     const da = videoDurationSec && a.durationSec ? Math.abs(videoDurationSec - a.durationSec) : 999
     const db = videoDurationSec && b.durationSec ? Math.abs(videoDurationSec - b.durationSec) : 999
     return da - db
-  })
+  }
+  exactCandidates.sort(sortByClosest)
+  syncCandidates.sort(sortByClosest)
 
-  // 最多下载前 5 条，收集到 3 条全通关优质候选即提前停止
-  const passed: Array<{
+  type PassedCandidate = {
     item: XunleiRawItem
     score: number
     srtContent: string
@@ -242,30 +262,93 @@ export async function runXunleiSubtitlePrecheck(
     removedAdCount: number
     convertedTraditional: boolean
     durDiffSec: number | null
-  }> = []
+    syncShiftSec?: number | null
+  }
 
-  const candidatesToTry = prefiltered.slice(0, MAX_DOWNLOAD_CANDIDATES)
-  for (const cand of candidatesToTry) {
-    if (signal?.aborted) {
+  const evaluateBatch = async (
+    candidates: XunleiRawItem[],
+    allowSyncDiffSec?: number
+  ): Promise<{ passed: PassedCandidate[]; aborted: boolean }> => {
+    const passed: PassedCandidate[] = []
+    for (const cand of candidates.slice(0, MAX_DOWNLOAD_CANDIDATES)) {
+      if (signal?.aborted) return { passed: [], aborted: true }
+      try {
+        const rawBuf = await httpGet(cand.url, DOWNLOAD_TIMEOUT_MS, signal)
+        if (signal?.aborted) return { passed: [], aborted: true }
+        const ev = evaluateAndCleanSubtitle(
+          rawBuf,
+          cand,
+          videoDurationSec,
+          allowSyncDiffSec ? { allowSyncDiffSec } : undefined
+        )
+        if (ev.ok) {
+          passed.push({ item: cand, ...ev })
+          if (passed.length >= EARLY_STOP_PASS_COUNT) break
+        } else {
+          lastRejectReason = ev.reason
+        }
+      } catch (err: any) {
+        if (isAbortError(err, signal)) return { passed: [], aborted: true }
+        lastRejectReason = `下载失败: ${err?.message || err}`
+      }
+    }
+    return { passed, aborted: false }
+  }
+
+  // 第一阶段：尝试精确时长/同源 CID 候选（零对轴开销）
+  let winner: PassedCandidate | null = null
+  if (exactCandidates.length > 0) {
+    const exactRes = await evaluateBatch(exactCandidates)
+    if (exactRes.aborted || signal?.aborted) {
       return { hit: false, reason: '已取消' }
     }
-    try {
-      const rawBuf = await httpGet(cand.url, DOWNLOAD_TIMEOUT_MS, signal)
+    if (exactRes.passed.length > 0) {
+      exactRes.passed.sort((a, b) => b.score - a.score)
+      winner = exactRes.passed[0]
+    }
+  }
+
+  // 第二阶段：精确候选未命中时，对时长差 <= 180s（或 duration=0）的优质中文候选执行 alass 声学自动对轴
+  if (!winner && syncEnabled && syncCandidates.length > 0) {
+    onLog?.(
+      `[迅雷预检] ${video.code || filename} 无精确时长匹配，发现 ${syncCandidates.length} 条可对轴候选，开始质检与 alass 声学自动对轴...`
+    )
+    const syncBatch = await evaluateBatch(syncCandidates, MAX_SYNC_DIFF_SEC)
+    if (syncBatch.aborted || signal?.aborted) {
+      return { hit: false, reason: '已取消' }
+    }
+    syncBatch.passed.sort((a, b) => b.score - a.score)
+
+    for (const cand of syncBatch.passed.slice(0, MAX_SYNC_ATTEMPTS)) {
       if (signal?.aborted) {
         return { hit: false, reason: '已取消' }
       }
-      const ev = evaluateAndCleanSubtitle(rawBuf, cand, videoDurationSec)
-      if (ev.ok) {
-        passed.push({ item: cand, ...ev })
-        if (passed.length >= EARLY_STOP_PASS_COUNT) break
-      } else {
-        lastRejectReason = ev.reason
-      }
-    } catch (err: any) {
-      if (isAbortError(err, signal)) {
+      const syncRes = await syncSubtitle({
+        referenceTarget: probeTarget,
+        srtContent: cand.srtContent,
+        videoDurationSec,
+        maxShiftSec: MAX_SYNC_DIFF_SEC,
+        signal,
+        extraToolDirs: options?.extraFfprobeDirs,
+        onLog
+      })
+      if (signal?.aborted) {
         return { hit: false, reason: '已取消' }
       }
-      lastRejectReason = `下载失败: ${err?.message || err}`
+      if (syncRes.ok) {
+        winner = {
+          ...cand,
+          srtContent: syncRes.syncedSrt,
+          syncShiftSec: syncRes.shiftSec
+        }
+        onLog?.(
+          `[迅雷对轴] ${video.code || filename} 声学对齐成功，整体偏移 ${syncRes.shiftSec >= 0 ? '+' : ''}${syncRes.shiftSec.toFixed(2)}s`
+        )
+        break
+      } else {
+        lastRejectReason = syncRes.reason
+        onLog?.(`[迅雷对轴] ${video.code || filename} 候选对齐未通过: ${syncRes.reason}`)
+      }
     }
   }
 
@@ -273,15 +356,29 @@ export async function runXunleiSubtitlePrecheck(
     return { hit: false, reason: '已取消' }
   }
 
-  if (passed.length === 0) {
+  if (!winner) {
+    const totalPrefiltered = exactCandidates.length + syncCandidates.length
     return {
       hit: false,
-      reason: `初筛 ${prefiltered.length} 条均未通过正文 5 层质检（如：${lastRejectReason}）`
+      reason: `初筛 ${totalPrefiltered} 条均未通过质检或声学对轴（如：${lastRejectReason}）`
     }
   }
 
-  passed.sort((a, b) => b.score - a.score)
-  const winner = passed[0]
+  const buildSummaryTags = (encrypted: boolean): string[] => {
+    const tags: string[] = []
+    if (winner!.syncShiftSec !== undefined && winner!.syncShiftSec !== null) {
+      const sign = winner!.syncShiftSec >= 0 ? '+' : ''
+      tags.push(`alass自动对轴 ${sign}${winner!.syncShiftSec.toFixed(1)}s`)
+    } else {
+      tags.push(winner!.item.matchType === 'cid' ? '同源CID' : '精确时长')
+      tags.push(winner!.durDiffSec !== null ? `误差${winner!.durDiffSec.toFixed(2)}s` : '轴核验通过')
+    }
+    tags.push(`${winner!.cueCount}条`)
+    if (encrypted) tags.push('已加密入库')
+    if (winner!.removedAdCount > 0) tags.push(`去广告${winner!.removedAdCount}条`)
+    if (winner!.convertedTraditional) tags.push('已转简')
+    return tags
+  }
 
   // 已加密视频：写入独立临时目录（C-INV-2 防并发同名冲突），再加密伪装并登记进保险库
   if (vaultRec && video.id) {
@@ -297,21 +394,14 @@ export async function runXunleiSubtitlePrecheck(
       if (!attached) {
         return { hit: false, reason: '加密字幕入库失败' }
       }
-      const tags: string[] = [
-        winner.item.matchType === 'cid' ? '同源CID' : '精确时长',
-        winner.durDiffSec !== null ? `误差${winner.durDiffSec.toFixed(2)}s` : '轴核验通过',
-        `${winner.cueCount}条`,
-        '已加密入库'
-      ]
-      if (winner.removedAdCount > 0) tags.push(`去广告${winner.removedAdCount}条`)
-      if (winner.convertedTraditional) tags.push('已转简')
-      const summary = `迅雷秒配 (${tags.join(' · ')})`
+      const summary = `迅雷秒配 (${buildSummaryTags(true).join(' · ')})`
       onLog?.(`[迅雷预检] ${video.code} 命中并已加密关联字幕: ${summary}`)
       return {
         hit: true,
         outputPath: vaultRec.original_filename,
         matchType: winner.item.matchType,
         durDiffSec: winner.durDiffSec,
+        syncShiftSec: winner.syncShiftSec ?? null,
         cueCount: winner.cueCount,
         removedAdCount: winner.removedAdCount,
         convertedTraditional: winner.convertedTraditional,
@@ -350,15 +440,7 @@ export async function runXunleiSubtitlePrecheck(
     return { hit: false, reason: `字幕写入磁盘失败: ${err?.message || err}` }
   }
 
-  const tags: string[] = [
-    winner.item.matchType === 'cid' ? '同源CID' : '精确时长',
-    winner.durDiffSec !== null ? `误差${winner.durDiffSec.toFixed(2)}s` : '轴核验通过',
-    `${winner.cueCount}条`
-  ]
-  if (winner.removedAdCount > 0) tags.push(`去广告${winner.removedAdCount}条`)
-  if (winner.convertedTraditional) tags.push('已转简')
-
-  const summary = `迅雷秒配 (${tags.join(' · ')})`
+  const summary = `迅雷秒配 (${buildSummaryTags(false).join(' · ')})`
   onLog?.(`[迅雷预检] ${video.code || filename} 命中！${summary}`)
 
   return {
@@ -366,6 +448,7 @@ export async function runXunleiSubtitlePrecheck(
     outputPath,
     matchType: winner.item.matchType,
     durDiffSec: winner.durDiffSec,
+    syncShiftSec: winner.syncShiftSec ?? null,
     cueCount: winner.cueCount,
     removedAdCount: winner.removedAdCount,
     convertedTraditional: winner.convertedTraditional,

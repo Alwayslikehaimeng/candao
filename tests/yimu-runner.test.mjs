@@ -92,3 +92,95 @@ test('PBT[P-INV-2]: 首次生成（原本无 .srt）中途崩溃或中止时，�
   assert.equal(existsSync(srtPath), false, '失败时目标路径绝不能出现残缺 .srt')
   assert.equal(existsSync(tmpSrtPath), false, '临时文件必须已清理')
 })
+
+test('加密保险箱视频：先确保流服务启动，经 ffmpeg 抽取临时 .wav 喂给 yimu_cli.py，结束后自动清理 .wav', async () => {
+  const vaultFile = join(tmpDir, 'disguised_001.pdf')
+  writeFileSync(vaultFile, 'encrypted-bytes')
+
+  let streamStarted = false
+  let ffmpegReceivedUrl = ''
+  let yimuReceivedInput = ''
+  let extractedWavPath = ''
+
+  const cliPath = join(tmpDir, 'yimu_cli.py')
+  writeFileSync(
+    cliPath,
+    `
+    const fs = require('fs');
+    const inIdx = process.argv.indexOf('--input');
+    const outIdx = process.argv.indexOf('--output');
+    const inp = process.argv[inIdx + 1];
+    const out = process.argv[outIdx + 1];
+    if (!fs.existsSync(inp) || !inp.endsWith('.wav')) process.exit(11);
+    fs.writeFileSync(out, 'VAULT_SYNCED_SRT', 'utf-8');
+    process.exit(0);
+    `,
+    'utf-8'
+  )
+
+  const modVault = loadTsModule('src/main/workflow/yimu-runner.ts', {
+    child_process: {
+      execFile,
+      spawn: (cmd, args, opts) => {
+        if (String(cmd).toLowerCase().includes('ffmpeg')) {
+          const iIdx = args.indexOf('-i')
+          ffmpegReceivedUrl = args[iIdx + 1]
+          extractedWavPath = args[args.length - 1]
+          writeFileSync(extractedWavPath, 'RIFF_FAKE_WAV')
+          return realSpawn(process.execPath, ['-e', 'process.exit(0)'], opts)
+        }
+        const inIdx = args.indexOf('--input')
+        yimuReceivedInput = args[inIdx + 1]
+        return realSpawn(cmd, args.filter((a) => a !== '-u'), opts)
+      }
+    },
+    './workflow-config': {
+      getWorkflowGeneralConfig: () => ({
+        yimu_dir: tmpDir,
+        yimu_python_path: process.execPath,
+        default_check_subtitle: true,
+        close_to_tray_when_busy: true,
+        enable_xunlei_precheck: true
+      })
+    },
+    '../vault/vault-manager': {
+      ensureVaultStreamStarted: async () => {
+        streamStarted = true
+        return 19876
+      },
+      getVaultRecord: (id) =>
+        id === 99
+          ? {
+              video_id: 99,
+              encrypted: 1,
+              vault_path: vaultFile,
+              original_path: 'D:\\LULU-405.mp4',
+              original_filename: 'LULU-405.mp4',
+              original_ext: '.mp4',
+              file_size: 100,
+              iv_hex: '00',
+              head_size: 10,
+              tail_size: 10,
+              encrypted_at: ''
+            }
+          : null,
+      issueVaultStreamForVideo: () => ({
+        videoUrl: 'http://127.0.0.1:19876/stream/tok/LULU-405.mp4',
+        subtitleUrls: [],
+        originalFilename: 'LULU-405.mp4'
+      })
+    }
+  })
+
+  const res = await modVault.startYiMuRunner(
+    { id: 99, code: 'LULU-405', title: 't', file_path: vaultFile },
+    { onProgress: () => {}, onLog: () => {} }
+  ).promise
+
+  assert.equal(streamStarted, true, '必须先确保保险箱流服务启动')
+  assert.equal(ffmpegReceivedUrl, 'http://127.0.0.1:19876/stream/tok/LULU-405.mp4')
+  assert.equal(yimuReceivedInput.endsWith('LULU-405.wav'), true, 'yimu_cli.py 应收到本地 .wav 路径而非 HTTP URL')
+  assert.equal(existsSync(extractedWavPath), false, '完成后临时 .wav 必须已清理')
+  assert.equal(readFileSync(res.outputPath, 'utf-8'), 'VAULT_SYNCED_SRT')
+  rmSync(join(res.outputPath, '..'), { recursive: true, force: true })
+})

@@ -194,9 +194,6 @@ export default function DetailPage({ videoId, onBack }: Props) {
         video_type: d.video_type || undefined, product_code: d.product_code || undefined,
         actors: d.actors, tags: d.tags, source: d.source || undefined
       })
-      if (d.javbus_url) {
-        await window.api.updateVideo(videoId, { fanza_url: d.javbus_url })
-      }
       if (d.cover_url) await window.api.downloadImages(videoId, d.cover_url, d.sample_image_urls)
       await loadVideo()
       setShowFallback(false)
@@ -220,16 +217,6 @@ export default function DetailPage({ videoId, onBack }: Props) {
         setShowFallback(true)
       }
     } catch (e: any) { message.error('抓取失败: ' + e.message); setShowFallback(true) }
-    finally { setFetching(false) }
-  }
-
-  const handleFetchJavbus = async () => {
-    if (!video) return
-    setFetching(true)
-    try {
-      const result = await window.api.fetchJavbus(video.code)
-      await applyResult(result)
-    } catch (e: any) { message.error('JavBus 抓取失败: ' + e.message) }
     finally { setFetching(false) }
   }
 
@@ -387,7 +374,7 @@ export default function DetailPage({ videoId, onBack }: Props) {
         </button>
         {fanzaUrl && (
           <button className="detail-action-btn" onClick={() => window.api.openExternal(fanzaUrl!)}>
-            <GlobalOutlined /> <span className="detail-action-btn-label">{video.source === 'JavBus' ? 'JavBus' : video.source === 'Caribbeancom' ? 'Caribbean' : 'FANZA'}</span>
+            <GlobalOutlined /> <span className="detail-action-btn-label">{video.source === 'Caribbeancom' ? 'Caribbean' : 'FANZA'}</span>
           </button>
         )}
         <button className="detail-action-btn" onClick={() => setEditing(!editing)}>
@@ -403,12 +390,11 @@ export default function DetailPage({ videoId, onBack }: Props) {
       {/* 抓取失败时的备选方案 */}
       {activeTask && (
         <div
+          className={`detail-workflow-banner ${activeTask.overall_status === 'failed' ? 'is-failed' : ''}`}
           style={{
             margin: '0 24px 12px',
             padding: '10px 16px',
             borderRadius: 10,
-            background: activeTask.overall_status === 'failed' ? 'rgba(255,77,79,0.1)' : 'rgba(255,143,177,0.1)',
-            border: `1px solid ${activeTask.overall_status === 'failed' ? 'rgba(255,77,79,0.3)' : 'rgba(255,143,177,0.3)'}`,
             fontSize: 13
           }}
         >
@@ -443,14 +429,10 @@ export default function DetailPage({ videoId, onBack }: Props) {
           background: 'rgba(255,150,50,0.08)', borderRadius: 12, margin: '0 24px 12px',
           border: '1px solid rgba(255,150,50,0.2)', flexWrap: 'wrap'
         }}>
-          <span style={{ color: '#ff9800', fontSize: 13 }}>自动抓取失败，试试：</span>
-          <button className="detail-action-btn" onClick={handleFetchJavbus} disabled={fetching} style={{ fontSize: 13 }}>
-            <SearchOutlined /> JavBus 抓取
-          </button>
-          <span style={{ color: '#888', fontSize: 12 }}>或</span>
+          <span style={{ color: '#ff9800', fontSize: 13 }}>自动抓取失败，可手动指定网址：</span>
           <Input
             size="small"
-            placeholder="粘贴 FANZA / JavBus / DMM 网址"
+            placeholder="粘贴 FANZA / DMM 网址"
             value={customUrl}
             onChange={e => setCustomUrl(e.target.value)}
             onPressEnter={handleFetchFromUrl}
@@ -537,10 +519,7 @@ export default function DetailPage({ videoId, onBack }: Props) {
         {/* 右侧信息 */}
         <div className="detail-right">
           {/* 标题只读显示 */}
-          <div style={{
-            fontSize: 18, fontWeight: 600, color: 'var(--candao-text)',
-            marginBottom: 16, lineHeight: 1.5
-          }}>
+          <div className="detail-title-display">
             {editing ? (
               <input
                 className="detail-title-input"

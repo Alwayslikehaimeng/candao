@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { message, Input } from 'antd'
-import { SearchOutlined, LinkOutlined, SyncOutlined, FolderOpenOutlined, ThunderboltOutlined } from '@ant-design/icons'
+import { LinkOutlined, SyncOutlined, FolderOpenOutlined, ThunderboltOutlined } from '@ant-design/icons'
 import { useAddQueueStore, type AddQueueTask } from '../stores/addQueueStore'
 
 function hasChineseSubtitleOrAudioMarker(fileName: string): boolean {
@@ -121,30 +121,6 @@ export default function AddVideoModal({ open, onClose, initialCode, initialUrl, 
     }
   }
 
-  const handleFetchJavbus = async () => {
-    if (!code.trim()) return
-    setFetchingFallback(true)
-    try {
-      message.loading({ content: '正在用 JavBus 抓取...', key: 'crawl' })
-      const result = await window.api.fetchJavbus(code.trim())
-      if (result.success && result.data) {
-        const d = result.data
-        setTitle(d.title || '')
-        setActors(d.actors?.join(', ') || '')
-        setTags(d.tags?.join(', ') || '')
-        setSkipFetch(true)
-        setShowFallback(false)
-        message.success({ content: 'JavBus 抓取成功，请继续填写文件并添加', key: 'crawl' })
-      } else {
-        message.error({ content: result.error || 'JavBus 抓取失败', key: 'crawl' })
-      }
-    } catch (e: any) {
-      message.error({ content: 'JavBus 抓取失败: ' + e.message, key: 'crawl' })
-    } finally {
-      setFetchingFallback(false)
-    }
-  }
-
   const handleFetchFromUrl = async () => {
     if (!customUrl.trim() || fetchingFallback) return
     setFetchingFallback(true)
@@ -255,7 +231,7 @@ export default function AddVideoModal({ open, onClose, initialCode, initialUrl, 
             <label className="form-label">抓取网址 <span style={{ color: '#888', fontWeight: 400 }}>(可选)</span></label>
             <input
               className="form-input"
-              placeholder="粘贴 FANZA / JavBus / DMM 网址，留空则自动抓取"
+              placeholder="粘贴 FANZA / DMM 网址，留空则自动抓取"
               value={sourceUrl}
               onChange={(e) => setSourceUrl(e.target.value)}
             />
@@ -277,19 +253,10 @@ export default function AddVideoModal({ open, onClose, initialCode, initialUrl, 
               background: 'rgba(255,150,50,0.08)', borderRadius: 8, marginTop: 8,
               border: '1px solid rgba(255,150,50,0.2)', flexWrap: 'wrap'
             }}>
-              <span style={{ color: '#ff9800', fontSize: 12 }}>试试：</span>
-              <button
-                className="btn-succubus btn-succubus-secondary"
-                onClick={handleFetchJavbus}
-                disabled={fetchingFallback}
-                style={{ fontSize: 12, padding: '4px 12px' }}
-              >
-                <SearchOutlined /> JavBus 抓取
-              </button>
-              <span style={{ color: '#888', fontSize: 11 }}>或</span>
+              <span style={{ color: '#ff9800', fontSize: 12 }}>手动指定网址：</span>
               <Input
                 size="small"
-                placeholder="粘贴 FANZA / JavBus / DMM 网址"
+                placeholder="粘贴 FANZA / DMM 网址"
                 value={customUrl}
                 onChange={e => setCustomUrl(e.target.value)}
                 onPressEnter={handleFetchFromUrl}

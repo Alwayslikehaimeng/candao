@@ -128,3 +128,100 @@ test('AbortSignal 中途取消时立即停止且绝不写入目标 .srt', async 
   assert.equal(res.hit, false)
   assert.equal(existsSync(join(tmpDir, 'ABP-123.srt')), false)
 })
+
+test('时长差 7 秒（如 LULU-405 02:38:06 vs 02:37:59）自动触发 alass 声学对轴并落盘', async () => {
+  const { runXunleiSubtitlePrecheck } = loadTsModule('src/main/workflow/xunlei-sub.ts')
+  const videoPath = join(tmpDir, 'LULU-405.mp4')
+  writeFileSync(videoPath, buildMinimalMp4(1000, 9486000)) // 02:38:06 = 9486s
+
+  let syncCalled = false
+  const mockHttpGet = async (url) => {
+    if (url.includes('/oracle/subtitle')) {
+      if (url.includes('cid=') && !url.includes('cid=&')) {
+        return Buffer.from(JSON.stringify({ code: 0, data: [] }))
+      }
+      return Buffer.from(
+        JSON.stringify({
+          code: 0,
+          data: [
+            {
+              cid: 'lulu-1',
+              url: 'https://cdn/LULU-405-zh-CN.srt',
+              ext: 'srt',
+              name: 'LULU-405-zh-CN.srt',
+              duration: 9479000, // 02:37:59 = 9479s (差 7 秒)
+              languages: ['简体']
+            }
+          ]
+        })
+      )
+    }
+    return makeGoodSrt('LULU对齐测试', 120, 9479)
+  }
+
+  const res = await runXunleiSubtitlePrecheck(
+    { code: 'LULU-405', file_path: videoPath },
+    {
+      httpGet: mockHttpGet,
+      syncSubtitle: async ({ srtContent }) => {
+        syncCalled = true
+        return { ok: true, syncedSrt: srtContent.replace('LULU对齐测试', 'ALASS已对齐'), shiftSec: 7.02 }
+      }
+    }
+  )
+
+  assert.equal(syncCalled, true)
+  assert.equal(res.hit, true)
+  assert.equal(res.syncShiftSec, 7.02)
+  assert.equal(res.summary.includes('alass自动对轴 +7.0s'), true)
+  const outPath = join(tmpDir, 'LULU-405.srt')
+  assert.equal(existsSync(outPath), true)
+  assert.equal(readFileSync(outPath, 'utf-8').includes('ALASS已对齐'), true)
+})
+
+test('alass 声学对轴实测烟雾测试：用真实 ffmpeg 音频 + 偏移 4 秒的 SRT 验证 alass-cli.exe 精准矫正', async () => {
+  const { findAlassExecutable, syncSubtitleWithAlass } = loadTsModule('src/main/workflow/subtitle-sync.ts')
+  const alassExe = findAlassExecutable()
+  assert.ok(alassExe, 'build/bin/alass-cli.exe 应已就位')
+
+  // 用真实 ffmpeg 生成 30 秒带 5 段 1kHz 发声区间的测试 WAV（精确模拟人声出现时间段：6-8s, 11-13s, 16-18s, 21-23s, 26-28s）
+  const { execFileSync } = await import('node:child_process')
+  const wavPath = join(tmpDir, 'alass-smoke.wav')
+  execFileSync(
+    'ffmpeg',
+    [
+      '-y',
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      '-f',
+      'lavfi',
+      '-i',
+      "aevalsrc='0.5*sin(2*PI*440*t)*(between(t,6,8)+between(t,11,13)+between(t,16,18)+between(t,21,23)+between(t,26,28))':s=16000:d=30",
+      wavPath
+    ],
+    { windowsHide: true }
+  )
+
+  // 构造提前 4 秒（即需要 +4.0s 矫正）的 SRT
+  const shiftedSrt = [
+    '1\n00:00:02,000 --> 00:00:04,000\n第一句测试台词\n',
+    '2\n00:00:07,000 --> 00:00:09,000\n第二句测试台词\n',
+    '3\n00:00:12,000 --> 00:00:14,000\n第三句测试台词\n',
+    '4\n00:00:17,000 --> 00:00:19,000\n第四句测试台词\n',
+    '5\n00:00:22,000 --> 00:00:24,000\n第五句测试台词\n'
+  ].join('\n')
+
+  const syncRes = await syncSubtitleWithAlass({
+    referenceTarget: wavPath,
+    srtContent: shiftedSrt,
+    videoDurationSec: 30,
+    maxShiftSec: 30
+  })
+
+  assert.equal(syncRes.ok, true, `实测 alass 对轴应成功: ${syncRes.ok ? '' : syncRes.reason}`)
+  assert.ok(
+    Math.abs(syncRes.shiftSec - 4.0) <= 0.5,
+    `偏移量应精确接近 +4.0s，实际=${syncRes.shiftSec}s`
+  )
+})

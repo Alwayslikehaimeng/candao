@@ -5,8 +5,7 @@ export async function downloadImage(rawUrl: string, savePath: string): Promise<v
   const url = rawUrl.startsWith('//') ? `https:${rawUrl}` : rawUrl
 
   let referer = 'https://www.google.com/'
-  if (url.includes('javbus.com')) referer = 'https://www.javbus.com/'
-  else if (url.includes('dmm.co.jp')) referer = 'https://www.dmm.co.jp/'
+  if (url.includes('dmm.co.jp')) referer = 'https://www.dmm.co.jp/'
   else if (url.includes('caribbeancom.com')) referer = 'https://www.caribbeancom.com/'
   else if (url.includes('fc2.com')) referer = 'https://adult.contents.fc2.com/'
 

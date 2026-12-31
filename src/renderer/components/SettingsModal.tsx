@@ -3,7 +3,6 @@ import { message } from 'antd'
 import { VideoCameraOutlined, EyeOutlined, EyeInvisibleOutlined } from '@ant-design/icons'
 import { useThemeStore } from '../stores/themeStore'
 import { useBgStore, type WallpaperItem } from '../stores/bgStore'
-import { useImmersiveStore } from '../stores/immersiveStore'
 import { useVideoStore } from '../stores/videoStore'
 import { GRID_COLUMN_OPTIONS, useLayoutStore, type GridColumnOption } from '../stores/layoutStore'
 import { keyEventToAccelerator, toFileUrl } from '../utils/format'
@@ -112,7 +111,6 @@ export default function SettingsModal({ open, onClose }: Props) {
   const { mode: themeMode, setMode: setThemeMode, darkStart, darkEnd, setDarkTime } = useThemeStore()
   const bg = useBgStore()
   const { windowColumns, fullscreenColumns, setWindowColumns, setFullscreenColumns } = useLayoutStore()
-  const { enabled: immersiveEnabled, setEnabled: setImmersiveEnabled } = useImmersiveStore()
 
   const [activeTab, setActiveTab] = useState<SettingsTab>('basic')
   const [config, setConfig] = useState<ProxyConfig>({ enabled: false, protocol: 'http', host: '', port: 0 })
@@ -711,22 +709,6 @@ export default function SettingsModal({ open, onClose }: Props) {
                   </div>
                 </>
               )}
-
-              <div className="settings-divider" />
-
-              <div className="settings-section-title">沉浸模式</div>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', marginBottom: 16 }}>
-                <input
-                  type="checkbox"
-                  checked={immersiveEnabled}
-                  onChange={(e) => setImmersiveEnabled(e.target.checked)}
-                  style={{ accentColor: 'var(--candao-pink)', width: 16, height: 16 }}
-                />
-                <div>
-                  <span style={{ color: 'var(--candao-text)', fontSize: 13 }}>启用沉浸模式</span>
-                  <div style={{ fontSize: 11, color: 'var(--candao-text-muted)', marginTop: 2 }}>侧边栏默认保持收起，仅在鼠标悬停时展开</div>
-                </div>
-              </label>
 
               <div className="settings-divider" />
 

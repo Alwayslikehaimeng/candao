@@ -69,6 +69,18 @@
   border-left-color: #2A3A5C;
 }
 
+[data-theme="dark"] .detail-workflow-banner {
+  background: rgba(155, 89, 182, 0.16);
+  border-color: rgba(155, 89, 182, 0.42);
+  color: #E0E0E0;
+}
+
+[data-theme="dark"] .detail-workflow-banner.is-failed {
+  background: rgba(255, 77, 79, 0.16);
+  border-color: rgba(255, 77, 79, 0.45);
+  color: #ff9c9e;
+}
+
 [data-theme="dark"] .detail-meta-input,
 [data-theme="dark"] .detail-section-input,
 [data-theme="dark"] .detail-section-textarea {

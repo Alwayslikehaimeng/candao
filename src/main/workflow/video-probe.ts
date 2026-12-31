@@ -253,16 +253,33 @@ async function readAviDuration(filePath: string): Promise<number | null> {
   }
 }
 
-async function probeDurationViaFfprobe(filePath: string, extraSearchDirs: string[] = []): Promise<number | null> {
-  const candidates: string[] = ['ffprobe']
+export function findFfmpegExecutable(extraSearchDirs: string[] = []): string {
+  for (const dir of extraSearchDirs) {
+    if (!dir) continue
+    for (const rel of ['ffmpeg.exe', join('ffmpeg', 'bin', 'ffmpeg.exe'), join('bin', 'ffmpeg.exe'), 'ffmpeg']) {
+      const full = join(dir, rel)
+      if (existsSync(full)) return full
+    }
+  }
+  return 'ffmpeg'
+}
+
+export function findFfprobeExecutable(extraSearchDirs: string[] = []): string {
   for (const dir of extraSearchDirs) {
     if (!dir) continue
     for (const rel of ['ffprobe.exe', join('ffmpeg', 'bin', 'ffprobe.exe'), join('bin', 'ffprobe.exe'), 'ffprobe']) {
       const full = join(dir, rel)
-      if (existsSync(full) && !candidates.includes(full)) {
-        candidates.push(full)
-      }
+      if (existsSync(full)) return full
     }
+  }
+  return 'ffprobe'
+}
+
+async function probeDurationViaFfprobe(filePath: string, extraSearchDirs: string[] = []): Promise<number | null> {
+  const candidates: string[] = ['ffprobe']
+  const extra = findFfprobeExecutable(extraSearchDirs)
+  if (extra !== 'ffprobe' && !candidates.includes(extra)) {
+    candidates.push(extra)
   }
 
   for (const bin of candidates) {

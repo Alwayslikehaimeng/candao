@@ -181,17 +181,28 @@ export function hasSplitPartTag(filename: string): boolean {
   return extractSplitPart(filename) !== null
 }
 
+export interface PrefilterOptions {
+  /** 允许进入声学自动对轴的最大时长差（秒）。未设置时保持严格 <= 1.0s 门槛 */
+  allowSyncDiffSec?: number
+}
+
+export type PrefilterResult =
+  | { ok: true; needsSync: boolean }
+  | { ok: false; reason: string }
+
 /**
- * 第 1~2A 层：元数据级初筛（身份防串台 + 分卷严格对应 + 时长严卡 <= 1.0s）
+ * 第 1~2A 层：元数据级初筛（身份防串台 + 分卷严格对应 + 时长门槛/可对轴放行）
  */
 export function prefilterCandidate(
   item: XunleiRawItem,
   videoCode: string,
   videoFilename: string,
-  videoDurationSec: number | null
-): { ok: true } | { ok: false; reason: string } {
+  videoDurationSec: number | null,
+  options?: PrefilterOptions
+): PrefilterResult {
   const targetCode = extractExactCode(videoCode) || extractExactCode(videoFilename)
   const subCode = extractExactCode(item.name)
+  const allowSyncDiffSec = options?.allowSyncDiffSec && options.allowSyncDiffSec > 1.0 ? options.allowSyncDiffSec : 0
 
   // 第 1 层：身份校验
   if (item.matchType === 'cid') {
@@ -219,23 +230,35 @@ export function prefilterCandidate(
       return { ok: false, reason: '缺少本地视频物理时长，拒绝盲匹配番号候选' }
     }
     if (!item.durationSec || item.durationSec <= 0) {
+      if (allowSyncDiffSec > 0) {
+        return { ok: true, needsSync: true }
+      }
       return { ok: false, reason: '迅雷候选缺少时长元数据 (duration=0)' }
     }
     const diff = Math.abs(videoDurationSec - item.durationSec)
     if (diff > 1.0) {
-      return { ok: false, reason: `时长差 ${diff.toFixed(2)}s > 1.0s` }
+      if (allowSyncDiffSec > 0 && diff <= allowSyncDiffSec) {
+        return { ok: true, needsSync: true }
+      }
+      return {
+        ok: false,
+        reason: `时长差 ${diff.toFixed(2)}s > ${allowSyncDiffSec > 0 ? allowSyncDiffSec.toFixed(0) : '1.0'}s`
+      }
     }
   } else {
     // CID 命中：若接口有返回时长，允许 2.0s 容差；若 duration=0 则放行到正文时间轴复核
     if (videoDurationSec && videoDurationSec > 0 && item.durationSec && item.durationSec > 0) {
       const diff = Math.abs(videoDurationSec - item.durationSec)
       if (diff > 2.0) {
+        if (allowSyncDiffSec > 0 && diff <= allowSyncDiffSec) {
+          return { ok: true, needsSync: true }
+        }
         return { ok: false, reason: `CID 候选时长异常偏移 ${diff.toFixed(2)}s > 2.0s` }
       }
     }
   }
 
-  return { ok: true }
+  return { ok: true, needsSync: false }
 }
 
 // ==================== 第 3A 层：严格编码解码与零乱码检查 ====================
@@ -520,8 +543,11 @@ function normalizeForRepeatCheck(text: string): string {
 export function evaluateAndCleanSubtitle(
   rawBuffer: Buffer,
   item: XunleiRawItem,
-  videoDurationSec: number | null
+  videoDurationSec: number | null,
+  options?: PrefilterOptions
 ): FilterResult {
+  const maxOverrunSec =
+    options?.allowSyncDiffSec && options.allowSyncDiffSec > 2.0 ? options.allowSyncDiffSec : 2.0
   // 第 3A 层：严格解码与零乱码检查
   const decoded = decodeStrictBuffer(rawBuffer, item.languages)
   if (!decoded.ok) return decoded
@@ -564,10 +590,10 @@ export function evaluateAndCleanSubtitle(
     }
   }
   if (videoDurationSec && videoDurationSec > 0) {
-    if (maxEndSec > videoDurationSec + 2.0) {
+    if (maxEndSec > videoDurationSec + maxOverrunSec) {
       return {
         ok: false,
-        reason: `存在越界时间轴（最大结束 ${maxEndSec.toFixed(1)}s > 视频 ${videoDurationSec.toFixed(1)}s + 2s）`
+        reason: `存在越界时间轴（最大结束 ${maxEndSec.toFixed(1)}s > 视频 ${videoDurationSec.toFixed(1)}s + ${maxOverrunSec}s）`
       }
     }
     if (videoDurationSec >= 300 && lastHanEndSec < videoDurationSec * 0.55) {
@@ -618,7 +644,9 @@ export function evaluateAndCleanSubtitle(
     const norm = normalizeForRepeatCheck(cue.text)
     if (norm.length >= 2 && norm === prevNorm) {
       consecutiveSame++
-      if (consecutiveSame >= 4) {
+      // 4 字及以上长句连复 4 条即判为 Whisper 复读幻觉；2~3 字短口语/语气词（如「是啊」「不要」「好爽」）允许自然连说，连复 >= 8 条才拦截
+      const repeatLimit = norm.length >= 4 ? 4 : 8
+      if (consecutiveSame >= repeatLimit) {
         return { ok: false, reason: `检测到 Whisper 连续复读幻觉（连续 ${consecutiveSame} 条「${cue.text.slice(0, 12)}」）` }
       }
     } else {

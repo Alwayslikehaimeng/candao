@@ -81,8 +81,7 @@ export interface CrawlResult {
   ratingCount?: number | null
   description: string | null
   fanza_url?: string
-  javbus_url?: string
-  source?: 'FANZA' | 'JavBus' | 'FC2' | 'Caribbeancom' | 'video.dmm'
+  source?: 'FANZA' | 'FC2' | 'Caribbeancom' | 'video.dmm'
   translation_warning?: string
 }
 

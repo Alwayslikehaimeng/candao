@@ -162,18 +162,6 @@ export const useAddQueueStore = create<AddQueueStore>((set, get) => ({
               result = await window.api.fetchFc2(next.code)
             } else {
               result = await window.api.fetchAv(next.code)
-              // AV 自动抓取失败时，后台自动尝试 JavBus 兜底
-              if (!result?.success || !result?.data) {
-                updateTask(next.id, { stage: '主源未命中，尝试 JavBus 兜底...' })
-                try {
-                  const jbRes = await window.api.fetchJavbus(next.code)
-                  if (jbRes?.success && jbRes?.data) {
-                    result = jbRes
-                  }
-                } catch {
-                  // 忽略兜底异常，沿用失败分支
-                }
-              }
             }
 
             if (result?.success && result?.data) {

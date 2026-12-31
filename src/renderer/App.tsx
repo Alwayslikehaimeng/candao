@@ -11,17 +11,13 @@ import {
   SwapOutlined,
   SettingOutlined,
   FireOutlined,
-  GlobalOutlined,
-  DownOutlined,
-  RightOutlined
+  GlobalOutlined
 } from '@ant-design/icons'
 import { useVideoStore } from './stores/videoStore'
 import { useThemeStore } from './stores/themeStore'
 import { useBgStore } from './stores/bgStore'
-import { useImmersiveStore } from './stores/immersiveStore'
 import { useWorkflowStore } from './stores/workflowStore'
 import { useAddQueueStore, type AddQueueTask } from './stores/addQueueStore'
-import { useImmersive } from './hooks/useImmersive'
 import BackgroundLayer from './components/BackgroundLayer'
 import AddQueueToast from './components/AddQueueToast'
 import { SidebarIcon } from './components/SidebarIcons'
@@ -58,15 +54,10 @@ export default function App() {
   const effectiveTheme = useThemeStore((s) => s.effectiveTheme)
   const initBg = useBgStore((s) => s.init)
   const bgMode = useBgStore((s) => s.mode)
-  const initImmersive = useImmersiveStore((s) => s.init)
-  const level = useImmersiveStore((s) => s.level)
-  const sidebarHover = useImmersiveStore((s) => s.sidebarHover)
   const initWorkflow = useWorkflowStore((s) => s.init)
   const activeWorkflowCount = useWorkflowStore(
     (s) => s.tasks.filter((t) => t.overall_status === 'running' || t.overall_status === 'queued' || t.overall_status === 'paused').length
   )
-
-  useImmersive()
 
   const [showAdd, setShowAdd] = useState(false)
   const [addInitialCode, setAddInitialCode] = useState<string | undefined>(undefined)
@@ -74,16 +65,37 @@ export default function App() {
   const [addInitialDraft, setAddInitialDraft] = useState<AddQueueTask | null>(null)
   const [showSettings, setShowSettings] = useState(false)
   const [randomPlaying, setRandomPlaying] = useState(false)
-  const [categoryCounts, setCategoryCounts] = useState<Record<string, number>>({ all: 0, av: 0, fc2: 0, other: 0 })
   const [linksAutoCollapsed, setLinksAutoCollapsed] = useState(false)
   const [linksManualOpen, setLinksManualOpen] = useState<boolean | null>(null)
+  const [sidebarTip, setSidebarTip] = useState<{ text: string; top: number; left: number } | null>(null)
   const sidebarRef = useRef<HTMLElement>(null)
   const sidebarLogoRef = useRef<HTMLDivElement>(null)
   const sidebarNavRef = useRef<HTMLElement>(null)
   const sidebarAddBtnRef = useRef<HTMLButtonElement>(null)
   const prevAutoCollapsedRef = useRef<boolean | null>(null)
   const linksAutoHideTimerRef = useRef<number | null>(null)
-  const sidebarHoverTimerRef = useRef<number | null>(null)
+  const tipTimerRef = useRef<number | null>(null)
+
+  const hideSidebarTip = () => {
+    if (tipTimerRef.current !== null) {
+      window.clearTimeout(tipTimerRef.current)
+      tipTimerRef.current = null
+    }
+    setSidebarTip(null)
+  }
+
+  const scheduleSidebarTip = (text: string, el: HTMLElement) => {
+    hideSidebarTip()
+    const rect = el.getBoundingClientRect()
+    tipTimerRef.current = window.setTimeout(() => {
+      tipTimerRef.current = null
+      setSidebarTip({
+        text,
+        top: rect.top + rect.height / 2,
+        left: rect.right + 10
+      })
+    }, 2000)
+  }
 
   const linksExpanded = linksManualOpen !== null ? linksManualOpen : !linksAutoCollapsed
 
@@ -137,25 +149,20 @@ export default function App() {
     const bootKeys = [
       'theme_mode', 'theme_dark_start', 'theme_dark_end',
       'bg_mode', 'bg_images', 'bg_videos', 'bg_current_image_id', 'bg_current_video_id',
-      'bg_blur', 'bg_brightness', 'bg_saturation', 'bg_rotation_enabled', 'bg_rotation_interval',
-      'immersive_enabled'
+      'bg_blur', 'bg_brightness', 'bg_saturation', 'bg_rotation_enabled', 'bg_rotation_interval'
     ]
     window.api.getSettingsBatch(bootKeys)
       .then((batch) => {
         initTheme(batch)
         initBg(batch)
-        initImmersive(batch)
       })
       .catch(() => {
         initTheme()
         initBg()
-        initImmersive()
       })
     initWorkflow()
-    loadCategoryCounts()
     useAddQueueStore.getState().setOnVideoAdded(() => {
       refreshVideos()
-      loadCategoryCounts()
     })
     let refreshTimer: number | null = null
     const unsubVideo = window.api.onWorkflowVideoUpdated(() => {
@@ -163,25 +170,15 @@ export default function App() {
       refreshTimer = window.setTimeout(() => {
         refreshTimer = null
         refreshVideos()
-        loadCategoryCounts()
       }, 250)
     })
     return () => {
       useAddQueueStore.getState().setOnVideoAdded(null)
-      if (sidebarHoverTimerRef.current !== null) window.clearTimeout(sidebarHoverTimerRef.current)
+      if (tipTimerRef.current !== null) window.clearTimeout(tipTimerRef.current)
       if (refreshTimer !== null) window.clearTimeout(refreshTimer)
       unsubVideo()
     }
   }, [])
-
-  const loadCategoryCounts = async () => {
-    try {
-      const counts = await window.api.getCategoryCounts()
-      setCategoryCounts(counts)
-    } catch (e) {
-      console.error('[App] 加载分类统计失败:', e)
-    }
-  }
 
   const handleViewDetail = (video: Video) => {
     if (currentPage !== 'detail') {
@@ -198,7 +195,6 @@ export default function App() {
     if (detailReturnPage !== 'home') {
       refreshVideos()
     }
-    loadCategoryCounts()
   }
 
   const handleSelectTag = (tagName: string) => {
@@ -230,7 +226,6 @@ export default function App() {
   }
 
   const isWallpaper = bgMode !== 'none'
-  const sidebarCollapsed = level >= 1 && !sidebarHover
 
   useEffect(() => {
     const isDarkTitleBar = isWallpaper || effectiveTheme === 'dark'
@@ -238,95 +233,63 @@ export default function App() {
   }, [isWallpaper, effectiveTheme])
 
   const categories = [
-    { key: undefined, label: '全部视频', icon: <SidebarIcon name="all" fallback={<AppstoreOutlined />} />, count: categoryCounts.all ?? 0 },
-    { key: 'av' as const, label: 'AV', icon: <SidebarIcon name="av" fallback={<PlaySquareOutlined />} size="1.28em" />, count: categoryCounts.av ?? 0 },
-    { key: 'fc2' as const, label: 'FC2', icon: <SidebarIcon name="fc2" fallback={<VideoCameraOutlined />} size="1.3em" />, count: categoryCounts.fc2 ?? 0 },
-    { key: 'other' as const, label: '其他', icon: <SidebarIcon name="other" fallback={<FolderOutlined />} />, count: categoryCounts.other ?? 0 },
+    { key: undefined, label: '全部视频', icon: <SidebarIcon name="all" fallback={<AppstoreOutlined />} /> },
+    { key: 'av' as const, label: 'AV', icon: <SidebarIcon name="av" fallback={<PlaySquareOutlined />} size="1.28em" /> },
+    { key: 'fc2' as const, label: 'FC2', icon: <SidebarIcon name="fc2" fallback={<VideoCameraOutlined />} size="1.3em" /> },
+    { key: 'other' as const, label: '其他', icon: <SidebarIcon name="other" fallback={<FolderOutlined />} /> },
   ]
+
+  const tipProps = (label: string) => ({
+    onMouseEnter: (e: React.MouseEvent<HTMLElement>) => scheduleSidebarTip(label, e.currentTarget),
+    onMouseLeave: hideSidebarTip
+  })
 
   return (
     <>
       <BackgroundLayer />
 
-      <div className={`app-layout ${isWallpaper ? 'theme-wallpaper' : 'theme-normal'} ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
-        {/* 侧边栏 */}
-        <aside
-          ref={sidebarRef}
-          className={`sidebar ${sidebarCollapsed ? 'collapsed' : ''}`}
-          onMouseEnter={() => {
-            if (sidebarHoverTimerRef.current !== null) {
-              window.clearTimeout(sidebarHoverTimerRef.current)
-            }
-            sidebarHoverTimerRef.current = window.setTimeout(() => {
-              sidebarHoverTimerRef.current = null
-              useImmersiveStore.getState().setSidebarHover(true)
-            }, 90)
-          }}
-          onMouseLeave={() => {
-            if (sidebarHoverTimerRef.current !== null) {
-              window.clearTimeout(sidebarHoverTimerRef.current)
-            }
-            sidebarHoverTimerRef.current = window.setTimeout(() => {
-              sidebarHoverTimerRef.current = null
-              useImmersiveStore.getState().setSidebarHover(false)
-            }, 160)
-          }}
-        >
+      <div className={`app-layout ${isWallpaper ? 'theme-wallpaper' : 'theme-normal'}`}>
+        {/* 纯图标侧边栏（悬停 2 秒显示文字提示） */}
+        <aside ref={sidebarRef} className="sidebar">
           <div ref={sidebarLogoRef} className="sidebar-logo">
-            {sidebarCollapsed ? (
-              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
-                <div className="sidebar-logo-icon">喰</div>
-                <img src={new URL('./assets/icon.png', import.meta.url).href} alt="" style={{ width: 40, height: 40, borderRadius: 10 }} />
-              </div>
-            ) : (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                <div>
-                  <div className="sidebar-logo-text">喰导</div>
-                  <div className="sidebar-logo-sub">CANDAO</div>
-                </div>
-                <img src={new URL('./assets/icon.png', import.meta.url).href} alt="" style={{ width: 48, height: 48, borderRadius: 12 }} />
-              </div>
-            )}
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
+              <div className="sidebar-logo-icon">喰</div>
+              <img src={new URL('./assets/icon.png', import.meta.url).href} alt="" style={{ width: 40, height: 40, borderRadius: 10 }} />
+            </div>
           </div>
 
-          <nav ref={sidebarNavRef} className="sidebar-nav">
+          <nav ref={sidebarNavRef} className="sidebar-nav" onScroll={hideSidebarTip}>
             <div className="sidebar-section">
-              {!sidebarCollapsed && <div className="sidebar-section-title">媒体库</div>}
               {categories.map(cat => (
                 <div
                   key={cat.key ?? 'all'}
                   className={`sidebar-item ${filters.category === cat.key && currentPage === 'home' ? 'active' : ''}`}
-                  onClick={() => { setFilters({ category: cat.key }); setCurrentPage('home') }}
-                  title={sidebarCollapsed ? cat.label : undefined}
+                  onClick={() => { hideSidebarTip(); setFilters({ category: cat.key }); setCurrentPage('home') }}
+                  {...tipProps(cat.label)}
                 >
                   <span className="sidebar-item-icon">{cat.icon}</span>
-                  {!sidebarCollapsed && <span className="sidebar-item-label">{cat.label}</span>}
-                  {!sidebarCollapsed && <span className="sidebar-item-count">{cat.count}</span>}
                 </div>
               ))}
               <div
                 className={`sidebar-item ${currentPage === 'tagwall' || currentPage === 'tagdetail' ? 'active' : ''}`}
-                onClick={() => setCurrentPage('tagwall')}
-                title={sidebarCollapsed ? '标签' : undefined}
+                onClick={() => { hideSidebarTip(); setCurrentPage('tagwall') }}
+                {...tipProps('标签')}
               >
                 <span className="sidebar-item-icon"><SidebarIcon name="tag" fallback={<TagOutlined />} /></span>
-                {!sidebarCollapsed && <span className="sidebar-item-label">标签</span>}
               </div>
               <div
                 className={`sidebar-item ${currentPage === 'history' ? 'active' : ''}`}
-                onClick={() => setCurrentPage('history')}
-                title={sidebarCollapsed ? '观看记录' : undefined}
+                onClick={() => { hideSidebarTip(); setCurrentPage('history') }}
+                {...tipProps('观看记录')}
               >
                 <span className="sidebar-item-icon"><SidebarIcon name="history" fallback={<HistoryOutlined />} /></span>
-                {!sidebarCollapsed && <span className="sidebar-item-label">观看记录</span>}
               </div>
               <div
                 className={`sidebar-item ${currentPage === 'ranking' ? 'active' : ''}`}
-                onClick={() => setCurrentPage('ranking')}
-                title={sidebarCollapsed ? 'FANZA 榜单' : undefined}
+                onClick={() => { hideSidebarTip(); setCurrentPage('ranking') }}
+                {...tipProps('榜单')}
               >
                 <span className="sidebar-item-icon"><SidebarIcon name="ranking" fallback={<FireOutlined />} /></span>
-                {!sidebarCollapsed && <span className="sidebar-item-label">榜单</span>}
               </div>
             </div>
 
@@ -335,24 +298,25 @@ export default function App() {
             <div className="sidebar-section">
               <div
                 className={`sidebar-item ${currentPage === 'workflow' ? 'active' : ''}`}
-                onClick={() => setCurrentPage('workflow')}
-                title={sidebarCollapsed ? '加工队列' : undefined}
+                onClick={() => { hideSidebarTip(); setCurrentPage('workflow') }}
+                {...tipProps(activeWorkflowCount > 0 ? `加工队列 (${activeWorkflowCount})` : '加工队列')}
               >
                 <span className="sidebar-item-icon"><SidebarIcon name="workflow" fallback={<ThunderboltOutlined />} /></span>
-                {!sidebarCollapsed && <span className="sidebar-item-label">加工队列</span>}
-                {!sidebarCollapsed && activeWorkflowCount > 0 && (
-                  <span className="sidebar-item-count" style={{ color: 'var(--candao-pink)', fontWeight: 700 }}>
-                    {activeWorkflowCount}
-                  </span>
-                )}
+                {activeWorkflowCount > 0 && <span className="sidebar-item-badge">{activeWorkflowCount}</span>}
               </div>
-              <div className="sidebar-item" onClick={handleRandomPlay} title={sidebarCollapsed ? '随机播放' : undefined}>
+              <div
+                className="sidebar-item"
+                onClick={() => { hideSidebarTip(); handleRandomPlay() }}
+                {...tipProps('随机播放')}
+              >
                 <span className="sidebar-item-icon"><SidebarIcon name="random" fallback={<SwapOutlined />} /></span>
-                {!sidebarCollapsed && <span className="sidebar-item-label">随机播放</span>}
               </div>
-              <div className="sidebar-item" onClick={() => setShowSettings(true)} title={sidebarCollapsed ? '设置' : undefined}>
+              <div
+                className="sidebar-item"
+                onClick={() => { hideSidebarTip(); setShowSettings(true) }}
+                {...tipProps('设置')}
+              >
                 <span className="sidebar-item-icon"><SidebarIcon name="settings" fallback={<SettingOutlined />} /></span>
-                {!sidebarCollapsed && <span className="sidebar-item-label">设置</span>}
               </div>
             </div>
           </nav>
@@ -373,35 +337,27 @@ export default function App() {
           >
             <div
               className="sidebar-item sidebar-links-toggle"
-              onClick={() => setLinksManualOpen(!linksExpanded)}
-              title={linksExpanded ? '收起资源站' : '展开资源站'}
+              onClick={() => { hideSidebarTip(); setLinksManualOpen(!linksExpanded) }}
+              {...tipProps(linksExpanded ? '收起资源站' : '资源站')}
             >
               <span className="sidebar-item-icon"><SidebarIcon name="links" fallback={<GlobalOutlined />} /></span>
-              {!sidebarCollapsed && (
-                <>
-                  <span className="sidebar-item-label">资源站</span>
-                  <span className="sidebar-links-arrow">
-                    {linksExpanded ? <DownOutlined /> : <RightOutlined />}
-                  </span>
-                </>
-              )}
             </div>
             {linksExpanded && (
-              <div className="sidebar-links-list">
+              <div className="sidebar-links-list" onScroll={hideSidebarTip}>
                 {RESOURCE_LINKS.map((link) => (
                   <div
                     key={link.label}
                     className="sidebar-item"
                     onClick={() => {
+                      hideSidebarTip()
                       window.api.openExternal(link.url)
                       if (linksAutoCollapsed && linksManualOpen === true) {
                         scheduleLinksAutoHide(5000)
                       }
                     }}
-                    title={sidebarCollapsed ? link.label : undefined}
+                    {...tipProps(link.label)}
                   >
                     <img className="sidebar-link-icon" src={link.icon} alt="" />
-                    {!sidebarCollapsed && <span className="sidebar-item-label">{link.label}</span>}
                   </div>
                 ))}
               </div>
@@ -412,21 +368,30 @@ export default function App() {
             ref={sidebarAddBtnRef}
             className="sidebar-add-btn"
             onClick={() => {
+              hideSidebarTip()
               setAddInitialCode(undefined)
               setAddInitialUrl(undefined)
               setAddInitialDraft(null)
               setShowAdd(true)
             }}
-            title={sidebarCollapsed ? '添加视频' : undefined}
+            {...tipProps('添加视频')}
           >
             <SidebarIcon name="add" fallback={<span>＋</span>} size="1.15em" />
-            {!sidebarCollapsed && <span>添加视频</span>}
           </button>
         </aside>
 
+        {sidebarTip && (
+          <div
+            className="sidebar-hover-tooltip"
+            style={{ top: sidebarTip.top, left: sidebarTip.left }}
+          >
+            {sidebarTip.text}
+          </div>
+        )}
+
         {/* 主内容区 */}
-        <main className={`main-content ${level >= 2 ? 'immersive-l2' : ''} ${level >= 3 ? 'immersive-l3' : ''}`}>
-          {currentPage === 'home' && <HomePage onViewDetail={handleViewDetail} onCountsChange={loadCategoryCounts} />}
+        <main className="main-content">
+          {currentPage === 'home' && <HomePage onViewDetail={handleViewDetail} />}
           <Suspense fallback={null}>
             {currentPage === 'detail' && selectedVideoId && (
               <DetailPage videoId={selectedVideoId} onBack={handleBackFromDetail} />
@@ -484,7 +449,7 @@ export default function App() {
                 setAddInitialUrl(undefined)
                 setAddInitialDraft(null)
               }}
-              onRefresh={() => { refreshVideos(); loadCategoryCounts() }}
+              onRefresh={() => { refreshVideos() }}
             />
           </Suspense>
         )}

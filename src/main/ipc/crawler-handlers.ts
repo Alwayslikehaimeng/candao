@@ -14,7 +14,6 @@ import type { Video, CrawlResult } from '../../shared/types'
 // 爬虫与翻译模块按需动态加载，彻底移出冷启动关键路径（0ms/0KB 启动开销）
 const loadFanza = () => import('../crawler/fanza')
 const loadFc2 = () => import('../crawler/fc2')
-const loadJavbus = () => import('../crawler/javbus')
 const loadVideoDmm = () => import('../crawler/video-dmm')
 const loadVideoDmmSearch = () => import('../crawler/video-dmm-search')
 const loadCaribbeancom = () => import('../crawler/caribbeancom')
@@ -106,21 +105,6 @@ export function registerCrawlerHandlers(): void {
     }
   })
 
-  // 单独 JavBus 抓取
-  ipcMain.handle('crawler:fetchJavbus', async (_, code: string) => {
-    try {
-      const proxyConfig = getProxyConfig()
-      const proxy = proxyConfig.enabled ? proxyConfig : undefined
-      const { fetchJavbus } = await loadJavbus()
-      const { translateCrawlResult } = await loadAiTranslate()
-      const raw = await fetchJavbus(code, proxy)
-      const data = await translateCrawlResult(raw)
-      return { success: true, data }
-    } catch (error: any) {
-      return { success: false, error: error.message }
-    }
-  })
-
   // 从用户提供的 URL 抓取
   ipcMain.handle('crawler:fetchFromUrl', async (_, url: string) => {
     try {
@@ -128,12 +112,7 @@ export function registerCrawlerHandlers(): void {
       const proxy = proxyConfig.enabled ? proxyConfig : undefined
       let raw: CrawlResult
 
-      if (url.includes('javbus.com') || url.includes('javbus.org')) {
-        const codeMatch = url.match(/javbus\.(?:com|org)\/([^/?#]+)/i)
-        if (!codeMatch) throw new Error('无法从 URL 提取番号')
-        const { fetchJavbus } = await loadJavbus()
-        raw = await fetchJavbus(codeMatch[1], proxy)
-      } else if (url.includes('caribbeancom.com')) {
+      if (url.includes('caribbeancom.com')) {
         const codeMatch = url.match(/moviepages\/([^/]+)/i)
         if (!codeMatch) throw new Error('无法从 Caribbeancom URL 提取番号')
         const { fetchCaribbeancom } = await loadCaribbeancom()
@@ -163,7 +142,7 @@ export function registerCrawlerHandlers(): void {
           }
         }
       } else {
-        throw new Error('不支持的 URL 格式（支持 DMM / FANZA / JavBus / Caribbeancom）')
+        throw new Error('不支持的 URL 格式（支持 DMM / FANZA / Caribbeancom）')
       }
 
       const { translateCrawlResult } = await loadAiTranslate()

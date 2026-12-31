@@ -1,5 +1,7 @@
 import { BrowserWindow } from 'electron'
-import { existsSync, statSync } from 'fs'
+import { existsSync, rmSync, statSync } from 'fs'
+import { dirname } from 'path'
+import { getSetting, setSetting } from '../database/schema'
 import { getVideo } from '../database/video'
 import {
   listWorkflowTasks,
@@ -32,6 +34,21 @@ import type {
 
 const MAX_LOGS = 300
 const FAST_CONCURRENCY = 2
+const PAUSED_SETTING_KEY = 'workflow_queue_paused'
+
+function readPersistedPausedState(): boolean {
+  try {
+    return getSetting(PAUSED_SETTING_KEY) === 'true'
+  } catch {
+    return false
+  }
+}
+
+function writePersistedPausedState(paused: boolean): void {
+  try {
+    setSetting(PAUSED_SETTING_KEY, paused ? 'true' : 'false')
+  } catch {}
+}
 
 class WorkflowManager {
   private paused = false
@@ -49,8 +66,16 @@ class WorkflowManager {
     if (recovered > 0) {
       this.appendLog(`[队列] 已恢复 ${recovered} 个上次中断的字幕任务`)
     }
+    const persistedPaused = readPersistedPausedState()
+    const hasPausedTasks = listWorkflowTasks().some((t) => t.overall_status === 'paused')
+    if (persistedPaused || hasPausedTasks) {
+      this.paused = true
+      this.appendLog('[队列] 已保留上次暂停状态，点击「恢复队列」后继续后台生成字幕')
+    }
     this.scheduleFastPrecheck()
-    this.scheduleLoop()
+    if (!this.paused) {
+      this.scheduleLoop()
+    }
   }
 
   hasActiveTasks(): boolean {
@@ -167,6 +192,7 @@ class WorkflowManager {
   pauseQueue(): WorkflowSnapshot {
     if (this.paused) return this.getSnapshot()
     this.paused = true
+    writePersistedPausedState(true)
     this.appendLog('[队列] 用户已暂停 GPU 队列，正在释放显卡显存（迅雷预检快通道不受影响）...')
     if (this.activeTaskId !== null) {
       const task = getWorkflowTask(this.activeTaskId)
@@ -187,11 +213,13 @@ class WorkflowManager {
 
   resumeQueue(): WorkflowSnapshot {
     if (!this.paused) {
+      writePersistedPausedState(false)
       this.scheduleFastPrecheck()
       this.scheduleLoop()
       return this.getSnapshot()
     }
     this.paused = false
+    writePersistedPausedState(false)
     this.appendLog('[队列] 队列已恢复，继续后台生成字幕')
     const tasks = listWorkflowTasks()
     for (const t of tasks) {
@@ -506,6 +534,12 @@ class WorkflowManager {
           const runRes = await handle.promise
           if (getVaultRecord(video.id) && runRes?.outputPath && existsSync(runRes.outputPath)) {
             attachAndEncryptSubtitle(video.id, runRes.outputPath)
+            const tempDir = dirname(runRes.outputPath)
+            if (tempDir.includes('candao-yimu-')) {
+              try {
+                rmSync(tempDir, { recursive: true, force: true })
+              } catch {}
+            }
           }
         } catch (err: any) {
           if (err?.message !== 'ABORTED') {
