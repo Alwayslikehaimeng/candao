@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type {
   VideoFilters,
   Video,
+  QuickSearchResponse,
   CrawlResult,
   VideoInfo,
   ProxyConfig,
@@ -36,6 +37,8 @@ import type {
 const api = {
   // 视频 CRUD
   listVideos: (filters: VideoFilters): Promise<Video[]> => ipcRenderer.invoke('video:list', filters),
+  quickSearchVideos: (query: string, limit?: number): Promise<QuickSearchResponse> =>
+    ipcRenderer.invoke('video:quickSearch', query, limit),
   getVideo: (id: number): Promise<Video> => ipcRenderer.invoke('video:get', id),
   createVideo: (data: any): Promise<Video> => ipcRenderer.invoke('video:create', data),
   updateVideo: (id: number, data: any): Promise<Video> => ipcRenderer.invoke('video:update', id, data),

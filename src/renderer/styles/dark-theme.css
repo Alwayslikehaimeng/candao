@@ -240,3 +240,72 @@
 [data-theme="dark"] .video-card-poster {
   background: linear-gradient(135deg, #0D1525, #1A1A2E);
 }
+
+/* 快捷搜索 - 深色主题 */
+[data-theme="dark"] .qs-input-box {
+  background: #16213E;
+  border-color: #2A3A5C;
+}
+
+[data-theme="dark"] .qs-input-box:focus-within {
+  border-color: #9B59B6;
+  box-shadow: 0 0 0 3px rgba(155, 89, 182, 0.22);
+}
+
+[data-theme="dark"] .qs-dropdown {
+  background: #16213E;
+  border-color: #2A3A5C;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
+}
+
+[data-theme="dark"] .qs-status-bar,
+[data-theme="dark"] .qs-footer {
+  background: #121B33;
+  border-color: #243354;
+}
+
+[data-theme="dark"] .qs-status-bar.is-hit {
+  background: rgba(82, 196, 26, 0.12);
+}
+
+[data-theme="dark"] .qs-status-bar.is-miss {
+  background: rgba(250, 173, 20, 0.12);
+}
+
+[data-theme="dark"] .qs-parsed-code {
+  background: rgba(255, 255, 255, 0.08);
+  color: #f0f0f8;
+}
+
+[data-theme="dark"] .qs-exact-pill {
+  background: rgba(82, 196, 26, 0.2);
+  color: #95de64;
+}
+
+[data-theme="dark"] .qs-cat-badge.cat-av {
+  color: #d3adf7;
+  background: rgba(155, 89, 182, 0.22);
+  border-color: rgba(155, 89, 182, 0.4);
+}
+
+[data-theme="dark"] .qs-cat-badge.cat-fc2 {
+  color: #69b1ff;
+  background: rgba(22, 119, 255, 0.16);
+  border-color: rgba(22, 119, 255, 0.35);
+}
+
+[data-theme="dark"] .qs-add-action {
+  color: #d3adf7;
+  background: rgba(155, 89, 182, 0.2);
+  border-color: rgba(155, 89, 182, 0.55);
+}
+
+[data-theme="dark"] .qs-add-action:hover {
+  background: #9B59B6;
+  color: #ffffff;
+}
+
+[data-theme="dark"] .qs-item-thumb {
+  background: #0D1525;
+  border-color: #2A3A5C;
+}

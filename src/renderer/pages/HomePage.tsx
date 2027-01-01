@@ -12,16 +12,26 @@ import { useVideoStore } from '../stores/videoStore'
 import { useWorkflowStore } from '../stores/workflowStore'
 import { GRID_COLUMN_OPTIONS, useEffectiveGridColumns, type GridColumnOption } from '../stores/layoutStore'
 import VideoGrid from '../components/VideoGrid'
+import QuickSearch from '../components/QuickSearch'
 import type { Video } from '../../shared/types'
 
 const SCROLL_KEY = 'homeScrollTop'
 
 interface Props {
   onViewDetail: (video: Video) => void
+  onOpenVideoById?: (videoId: number) => void
+  onAddMissing?: (code?: string, url?: string) => void
+  searchFocusSignal?: number
   onCountsChange?: () => void
 }
 
-export default function HomePage({ onViewDetail, onCountsChange }: Props) {
+export default function HomePage({
+  onViewDetail,
+  onOpenVideoById,
+  onAddMissing,
+  searchFocusSignal = 0,
+  onCountsChange
+}: Props) {
   const { videos, loading, filters, setFilters, refreshVideos } = useVideoStore()
   const [batchMode, setBatchMode] = useState(false)
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set())
@@ -133,6 +143,18 @@ export default function HomePage({ onViewDetail, onCountsChange }: Props) {
           <span className="top-bar-count">{videos.length} 部</span>
         </div>
         <div className="top-bar-spacer" />
+        {/* 快捷番号查重（默认低调小按钮，点击或按 Ctrl+K 原地展开） */}
+        <QuickSearch
+          variant="inline"
+          focusSignal={searchFocusSignal}
+          onSelectVideo={(videoId) => {
+            if (scrollRef.current) {
+              sessionStorage.setItem(SCROLL_KEY, String(scrollRef.current.scrollTop))
+            }
+            onOpenVideoById?.(videoId)
+          }}
+          onAddMissing={onAddMissing}
+        />
         {/* 列数选择（小窗 / 全屏分别记忆） */}
         <select
           className="sort-select"

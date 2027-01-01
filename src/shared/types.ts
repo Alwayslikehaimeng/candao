@@ -135,6 +135,31 @@ export interface VideoFilters {
   sortOrder?: 'asc' | 'desc'
 }
 
+// 快捷番号查重 / 全库搜索结果
+export type QuickSearchMatchType = 'exact_code' | 'prefix_code' | 'partial_code' | 'meta'
+
+export interface QuickSearchItem {
+  id: number
+  code: string
+  category: VideoCategory
+  title: string
+  cover_path: string | null
+  duration: number | null
+  release_date: string | null
+  rating: number | null
+  is_encrypted: boolean
+  actors: string[]
+  matchType: QuickSearchMatchType
+}
+
+export interface QuickSearchResponse {
+  query: string
+  parsedCode: string | null
+  hasExactMatch: boolean
+  totalMatches: number
+  items: QuickSearchItem[]
+}
+
 // ==================== 喰译字幕后台队列类型 ====================
 
 export type WorkflowOverallStatus = 'queued' | 'running' | 'paused' | 'done' | 'failed' | 'cancelled'

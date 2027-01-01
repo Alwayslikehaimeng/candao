@@ -20,6 +20,7 @@ import { useWorkflowStore } from './stores/workflowStore'
 import { useAddQueueStore, type AddQueueTask } from './stores/addQueueStore'
 import BackgroundLayer from './components/BackgroundLayer'
 import AddQueueToast from './components/AddQueueToast'
+import QuickSearch from './components/QuickSearch'
 import { SidebarIcon } from './components/SidebarIcons'
 import HomePage from './pages/HomePage'
 import type { Video } from '../shared/types'
@@ -65,6 +66,8 @@ export default function App() {
   const [addInitialDraft, setAddInitialDraft] = useState<AddQueueTask | null>(null)
   const [showSettings, setShowSettings] = useState(false)
   const [randomPlaying, setRandomPlaying] = useState(false)
+  const [homeSearchFocusSignal, setHomeSearchFocusSignal] = useState(0)
+  const [floatingSearchOpen, setFloatingSearchOpen] = useState(false)
   const [linksAutoCollapsed, setLinksAutoCollapsed] = useState(false)
   const [linksManualOpen, setLinksManualOpen] = useState<boolean | null>(null)
   const [sidebarTip, setSidebarTip] = useState<{ text: string; top: number; left: number } | null>(null)
@@ -188,6 +191,57 @@ export default function App() {
     setSelectedVideoId(video.id)
     setCurrentPage('detail')
   }
+
+  const handleOpenVideoById = (videoId: number) => {
+    if (currentPage !== 'detail') {
+      const returnable = currentPage === 'tagwall' ? 'home' : currentPage
+      setDetailReturnPage(returnable)
+    }
+    setSelectedVideoId(videoId)
+    setCurrentPage('detail')
+  }
+
+  const handleQuickAddMissing = (code?: string, url?: string) => {
+    setAddInitialDraft(null)
+    setAddInitialCode(code)
+    setAddInitialUrl(url)
+    setShowAdd(true)
+  }
+
+  // 全局快捷搜索热键：Ctrl+K / Ctrl+F
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (showAdd || showSettings) return
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return
+      const key = e.key.toLowerCase()
+      if (key !== 'k' && key !== 'f') return
+
+      const target = e.target as HTMLElement | null
+      const isEditingInput = Boolean(
+        target &&
+          (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) &&
+          !target.classList.contains('qs-input')
+      )
+      // Ctrl+F 在其他页面输入框聚焦时不抢占；Ctrl+K 全局呼出
+      if (key === 'f' && isEditingInput) return
+
+      e.preventDefault()
+      if (currentPage === 'home') {
+        setHomeSearchFocusSignal((n) => n + 1)
+      } else {
+        setFloatingSearchOpen(true)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [currentPage, showAdd, showSettings])
+
+  // 切回首页时自动关闭非首页浮动搜索栏
+  useEffect(() => {
+    if (currentPage === 'home' && floatingSearchOpen) {
+      setFloatingSearchOpen(false)
+    }
+  }, [currentPage, floatingSearchOpen])
 
   const handleBackFromDetail = () => {
     setSelectedVideoId(null)
@@ -391,7 +445,14 @@ export default function App() {
 
         {/* 主内容区 */}
         <main className="main-content">
-          {currentPage === 'home' && <HomePage onViewDetail={handleViewDetail} />}
+          {currentPage === 'home' && (
+            <HomePage
+              onViewDetail={handleViewDetail}
+              onOpenVideoById={handleOpenVideoById}
+              onAddMissing={handleQuickAddMissing}
+              searchFocusSignal={homeSearchFocusSignal}
+            />
+          )}
           <Suspense fallback={null}>
             {currentPage === 'detail' && selectedVideoId && (
               <DetailPage videoId={selectedVideoId} onBack={handleBackFromDetail} />
@@ -434,6 +495,15 @@ export default function App() {
               />
             )}
           </Suspense>
+          {currentPage !== 'home' && (
+            <QuickSearch
+              variant="floating"
+              open={floatingSearchOpen}
+              onClose={() => setFloatingSearchOpen(false)}
+              onSelectVideo={handleOpenVideoById}
+              onAddMissing={handleQuickAddMissing}
+            />
+          )}
         </main>
 
         {showAdd && (

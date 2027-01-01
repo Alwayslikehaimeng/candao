@@ -3,7 +3,18 @@ import { queryAll, queryOne, runSql, inTransaction, escapeLike } from './db-help
 import { existsSync, unlinkSync } from 'fs'
 import { join } from 'path'
 import { app } from 'electron'
-import type { Video, VideoFilters, Actor, Tag, TagWithCount, SampleImage, PlayHistoryItem } from '../../shared/types'
+import { runQuickVideoSearch, type SearchableVideoRecord } from '../utils/video-search'
+import type {
+  Video,
+  VideoCategory,
+  VideoFilters,
+  Actor,
+  Tag,
+  TagWithCount,
+  SampleImage,
+  PlayHistoryItem,
+  QuickSearchResponse
+} from '../../shared/types'
 
 const ALLOWED_SORT_COLUMNS = new Set([
   'created_at', 'release_date', 'rating', 'title', 'duration', 'series', 'play_count', 'last_played_at'
@@ -195,6 +206,75 @@ export function getVideo(id: number): Video | null {
 
 export function getVideoByCode(code: string): Video | null {
   return queryOne<Video>('SELECT * FROM videos WHERE code = ?', [code])
+}
+
+/**
+ * 全库智能快捷搜索（用于快速查重“有没有这部片”，不受当前分类限制，支持番号自动归一化、DMM/JavBus 链接、文件名与演员/标题兜底）
+ */
+export function quickSearchVideos(rawQuery: string, limit = 15): QuickSearchResponse {
+  const trimmed = (rawQuery || '').trim()
+  if (!trimmed) {
+    return {
+      query: '',
+      parsedCode: null,
+      hasExactMatch: false,
+      totalMatches: 0,
+      items: []
+    }
+  }
+
+  const rows = queryAll<{
+    id: number
+    code: string
+    product_code: string | null
+    video_dmm_id: string | null
+    category: VideoCategory
+    title: string | null
+    cover_path: string | null
+    file_path: string | null
+    duration: number | null
+    release_date: string | null
+    rating: number | null
+  }>(
+    `SELECT id, code, product_code, video_dmm_id, category, title, cover_path, file_path, duration, release_date, rating
+     FROM videos`
+  )
+
+  if (rows.length === 0) {
+    return runQuickVideoSearch([], trimmed, limit)
+  }
+
+  const actorsByVideo = new Map<number, string[]>()
+  for (const r of queryAll<{ video_id: number; name: string }>(
+    'SELECT va.video_id, a.name FROM video_actors va JOIN actors a ON a.id = va.actor_id'
+  )) {
+    let list = actorsByVideo.get(r.video_id)
+    if (!list) { list = []; actorsByVideo.set(r.video_id, list) }
+    list.push(r.name)
+  }
+
+  const tagsByVideo = new Map<number, string[]>()
+  for (const r of queryAll<{ video_id: number; name: string }>(
+    'SELECT vt.video_id, t.name FROM video_tags vt JOIN tags t ON t.id = vt.tag_id'
+  )) {
+    let list = tagsByVideo.get(r.video_id)
+    if (!list) { list = []; tagsByVideo.set(r.video_id, list) }
+    list.push(r.name)
+  }
+
+  const encryptedSet = new Set<number>()
+  for (const r of queryAll<{ video_id: number }>('SELECT video_id FROM video_vault WHERE encrypted = 1')) {
+    encryptedSet.add(r.video_id)
+  }
+
+  const records: SearchableVideoRecord[] = rows.map((row) => ({
+    ...row,
+    is_encrypted: encryptedSet.has(row.id),
+    actors: actorsByVideo.get(row.id) || [],
+    tags: tagsByVideo.get(row.id) || []
+  }))
+
+  return runQuickVideoSearch(records, trimmed, limit)
 }
 
 export function getCategoryCounts(): Record<string, number> {

@@ -4,6 +4,7 @@ import {
   listVideoIds,
   getVideo,
   getVideoByCode,
+  quickSearchVideos,
   createVideo,
   updateVideo,
   deleteVideo,
@@ -92,6 +93,10 @@ export function registerVideoHandlers(): void {
 
   ipcMain.handle('video:list', (_, filters: VideoFilters) => {
     return listVideos(filters)
+  })
+
+  ipcMain.handle('video:quickSearch', (_, query: string, limit?: number) => {
+    return quickSearchVideos(query, limit)
   })
 
   ipcMain.handle('video:get', (_, id: number) => {
